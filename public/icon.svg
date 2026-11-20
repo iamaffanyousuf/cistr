@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#1e1c1a"/>
+  <rect x="36" y="36" width="440" height="440" rx="88" fill="#262421" stroke="#3d3934" stroke-width="4"/>
+  <!-- Subtle 2x2 board motif -->
+  <g opacity="0.22">
+    <rect x="96" y="96" width="160" height="160" rx="16" fill="#f0d9b5"/>
+    <rect x="256" y="96" width="160" height="160" rx="16" fill="#81b64c"/>
+    <rect x="96" y="256" width="160" height="160" rx="16" fill="#81b64c"/>
+    <rect x="256" y="256" width="160" height="160" rx="16" fill="#f0d9b5"/>
+  </g>
+  <!-- Crisp Knight Silhouette -->
+  <path d="M324 388H176c-10 0-18-8-18-18v-14c0-10 8-18 18-18h14l14-56c-22-4-44-16-54-32-6-10-4-24 6-34l32-30-16-24c-4-6-2-14 4-18l24-14 14-26c4-6 12-8 18-4l16 10c40 6 76 34 92 72 14 34 10 82-12 118l10 50h14c10 0 18 8 18 18v14c0 10-8 18-18 18z" fill="#f3f0ea"/>
+  <!-- Tactical Emerald Accent Ring/Star -->
+  <circle cx="358" cy="148" r="46" fill="#81b64c"/>
+  <path d="M358 124l6.8 14.8 16.2 2-12 11.2 3.2 16-14.2-7.8-14.2 7.8 3.2-16-12-11.2 16.2-2z" fill="#1e1c1a"/>
+</svg>

@@ -1,0 +1,6 @@
+{
+  "name": "KnightScope",
+  "description": "Offline Stockfish chess game review, move classification, opening explorer, and board editor.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
