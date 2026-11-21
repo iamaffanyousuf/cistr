@@ -18,25 +18,25 @@ export const DEPTH_PRESET_CONFIG: Record<
   fast: {
     label: 'Fast',
     depth: 10,
-    interactiveDepth: 15,
+    interactiveDepth: 11,
     description: 'Instant tactical scan (Depth 10)',
   },
   balanced: {
     label: 'Balanced',
     depth: 13,
-    interactiveDepth: 18,
+    interactiveDepth: 14,
     description: 'Recommended accuracy & speed (Depth 13)',
   },
   deep: {
     label: 'Deep',
     depth: 16,
-    interactiveDepth: 20,
+    interactiveDepth: 16,
     description: 'Deep positional review (Depth 16)',
   },
   maximum: {
     label: 'Maximum',
     depth: 20,
-    interactiveDepth: 24,
+    interactiveDepth: 19,
     description: 'Grandmaster depth analysis (Depth 20)',
   },
 };
@@ -137,6 +137,113 @@ function uciToSanSingle(fen: string, uci: string): string {
   }
 }
 
+export function computeEffectiveWinLoss(
+  before: Pick<PositionEvalSnapshot, 'cp' | 'mate'>,
+  after: Pick<PositionEvalSnapshot, 'cp' | 'mate'>,
+  moverIsWhite: boolean,
+  isCheckmateAfter = false
+): {
+  winBefore: number;
+  winAfter: number;
+  winLoss: number;
+  effectiveLoss: number;
+} {
+  const winBefore = moverIsWhite
+    ? evalToWinPercent(before.cp, before.mate)
+    : 100 - evalToWinPercent(before.cp, before.mate);
+  const winAfter = moverIsWhite
+    ? evalToWinPercent(after.cp, after.mate)
+    : 100 - evalToWinPercent(after.cp, after.mate);
+  const winLoss = Math.max(0, winBefore - winAfter);
+
+  if (isCheckmateAfter) {
+    return { winBefore, winAfter, winLoss: 0, effectiveLoss: 0 };
+  }
+
+  const moverMateBefore =
+    before.mate !== null ? (moverIsWhite ? before.mate : -before.mate) : null;
+  const moverMateAfter =
+    after.mate !== null ? (moverIsWhite ? after.mate : -after.mate) : null;
+
+  // Still delivering forced mate -> no real loss
+  if (moverMateAfter !== null && moverMateAfter > 0) {
+    return { winBefore, winAfter, winLoss, effectiveLoss: 0 };
+  }
+
+  // Already facing forced mate before AND after: don't punish natural countdown
+  if (
+    moverMateBefore !== null &&
+    moverMateBefore < 0 &&
+    moverMateAfter !== null &&
+    moverMateAfter < 0
+  ) {
+    const shortened = Math.abs(moverMateBefore) - Math.abs(moverMateAfter);
+    const effectiveLoss = shortened >= 3 ? Math.min(18, shortened * 3.5) : 0;
+    return { winBefore, winAfter, winLoss, effectiveLoss };
+  }
+
+  const moverBeforeCp = moverIsWhite ? before.cp : -before.cp;
+  const moverAfterCp =
+    moverMateAfter !== null && moverMateAfter < 0
+      ? -1800
+      : moverIsWhite
+      ? after.cp
+      : -after.cp;
+
+  // When still winning comfortably (+5.0 or more), trust winLoss so simplification isn't penalized
+  if (moverAfterCp >= 500 && moverMateAfter === null) {
+    return { winBefore, winAfter, winLoss, effectiveLoss: winLoss };
+  }
+
+  // Prevent win% saturation from masking big material drops (e.g. hanging a rook/queen at -6)
+  const cpLoss = Math.max(0, moverBeforeCp - moverAfterCp);
+  const cpFloor = Math.min(45, cpLoss * 0.045);
+  return {
+    winBefore,
+    winAfter,
+    winLoss,
+    effectiveLoss: Math.max(winLoss, cpFloor),
+  };
+}
+
+function computeMoveAccuracy(effectiveLoss: number, isBestEngineMove: boolean): number {
+  if (isBestEngineMove || effectiveLoss <= 0.4) return 100;
+  const raw = 102 * Math.exp(-0.064 * effectiveLoss) - 2;
+  return Math.max(0, Math.min(100, raw));
+}
+
+interface AccuracySample {
+  winBefore: number;
+  effectiveLoss: number;
+  isBest: boolean;
+}
+
+function calcPlayerAccuracy(samples: AccuracySample[]): number {
+  if (samples.length === 0) return 100;
+  const accs = samples.map((s) => computeMoveAccuracy(s.effectiveLoss, s.isBest));
+  const n = accs.length;
+
+  // Volatility-weighted mean: moves where the game outcome fluctuates matter more than dead positions
+  const winSize = Math.max(2, Math.min(8, Math.floor(n / 2)));
+  const weights = accs.map((_, i) => {
+    const start = Math.max(0, i - Math.floor(winSize / 2));
+    const end = Math.min(n, start + winSize);
+    const slice = samples.slice(start, end);
+    const mean = slice.reduce((a, b) => a + b.winBefore, 0) / slice.length;
+    const variance =
+      slice.reduce((a, b) => a + (b.winBefore - mean) ** 2, 0) / slice.length;
+    return Math.max(0.5, Math.min(12, Math.sqrt(variance)));
+  });
+  const wSum = weights.reduce((a, b) => a + b, 0);
+  const weightedMean = accs.reduce((a, x, i) => a + x * weights[i], 0) / wSum;
+
+  // Floored harmonic mean ensures serious blunders are not washed out by routine moves
+  const harmonicMean = n / accs.reduce((a, x) => a + 1 / Math.max(10, x), 0);
+
+  const combined = weightedMean * 0.45 + harmonicMean * 0.55;
+  return Math.round(Math.max(0, Math.min(100, combined)) * 10) / 10;
+}
+
 export function classifyPlayedMove(params: {
   fenBefore: string;
   fenAfter: string;
@@ -180,20 +287,21 @@ export function classifyPlayedMove(params: {
     return { classification: 'forced', bestMoveUci, bestMoveSan };
   }
 
-  const winBefore = moverIsWhite
-    ? evalToWinPercent(before.cp, before.mate)
-    : 100 - evalToWinPercent(before.cp, before.mate);
-  const winAfter = moverIsWhite
-    ? evalToWinPercent(after.cp, after.mate)
-    : 100 - evalToWinPercent(after.cp, after.mate);
-  const winLoss = Math.max(0, winBefore - winAfter);
+  const chessAfter = new Chess(fenAfter);
+  const isCheckmateAfter = chessAfter.isCheckmate();
+
+  const { winAfter, winLoss, effectiveLoss } = computeEffectiveWinLoss(
+    before,
+    after,
+    moverIsWhite,
+    isCheckmateAfter
+  );
 
   const matBefore = getMaterialBalance(fenBefore);
   const matAfter = getMaterialBalance(fenAfter);
   const moverMatDelta = moverIsWhite ? matAfter.w - matBefore.w : matAfter.b - matBefore.b;
   const opponentMatDelta = moverIsWhite ? matAfter.b - matBefore.b : matAfter.w - matBefore.w;
 
-  const chessAfter = new Chess(fenAfter);
   const destAttacked = chessAfter.isAttacked(to as Square, moverIsWhite ? 'b' : 'w');
   const isSacrifice =
     (moverMatDelta < opponentMatDelta || (destAttacked && !san.includes('x'))) &&
@@ -209,19 +317,19 @@ export function classifyPlayedMove(params: {
       : 0;
 
   let classification: MoveClassification;
-  if (isSacrifice && (isBestEngineMove || winLoss <= 1.2)) {
+  if (isSacrifice && (isBestEngineMove || isCheckmateAfter || effectiveLoss <= 1.2)) {
     classification = 'brilliant';
-  } else if (isBestEngineMove && secondDiff >= 150 && winAfter >= 45) {
+  } else if ((isBestEngineMove || isCheckmateAfter) && secondDiff >= 150 && winAfter >= 45) {
     classification = 'great';
-  } else if (isBestEngineMove || winLoss <= 0.6) {
+  } else if (isBestEngineMove || isCheckmateAfter || effectiveLoss <= 0.6) {
     classification = 'best';
-  } else if (winLoss <= 2.5) {
+  } else if (effectiveLoss <= 2.5) {
     classification = 'excellent';
-  } else if (winLoss <= 6.0) {
+  } else if (effectiveLoss <= 6.0) {
     classification = 'good';
-  } else if (winLoss <= 12.0) {
+  } else if (effectiveLoss <= 12.0) {
     classification = 'inaccuracy';
-  } else if (winLoss <= 22.0) {
+  } else if (effectiveLoss <= 22.0) {
     classification = 'mistake';
   } else {
     classification = 'blunder';
@@ -332,27 +440,58 @@ export async function runAutomatedGameReview(
   const depth = DEPTH_PRESET_CONFIG[depthPreset].depth;
   const totalPositions = parsed.moves.length + 1;
 
+  const evaluatePosition = async (fen: string) => {
+    try {
+      const ch = new Chess(fen);
+      if (ch.isCheckmate()) {
+        const turn = ch.turn();
+        return {
+          cp: turn === 'w' ? -10000 : 10000,
+          mate: turn === 'w' ? -1 : 1,
+          bestMoveUci: '',
+          secondLineCp: null,
+          isCheckmate: true,
+        };
+      }
+      if (ch.isDraw()) {
+        return {
+          cp: 0,
+          mate: null,
+          bestMoveUci: '',
+          secondLineCp: null,
+          isCheckmate: false,
+        };
+      }
+    } catch {
+      // Fall back to engine evaluation
+    }
+
+    const res = await stockfishEngine.evaluatePositionOnce(fen, depth, 2, settings);
+    const top = normalizeScoreCp(res.lines[0]);
+    const second = res.lines[1] ? normalizeScoreCp(res.lines[1]).cp : null;
+    return {
+      cp: top.cp,
+      mate: top.mate,
+      bestMoveUci: res.bestMoveUci,
+      secondLineCp: second,
+      isCheckmate: false,
+    };
+  };
+
   // Evaluate every position (starting position + after each move) with MultiPV=2
   const evals: Array<{
     cp: number;
     mate: number | null;
     bestMoveUci: string;
     secondLineCp: number | null;
+    isCheckmate: boolean;
   }> = [];
 
   onProgress(0, totalPositions, 'Initializing Stockfish engine...');
   await stockfishEngine.init(settings);
 
   // Evaluate initial position
-  const initRes = await stockfishEngine.evaluatePositionOnce(parsed.initialFen, depth, 2, settings);
-  const initTop = normalizeScoreCp(initRes.lines[0]);
-  const initSecond = initRes.lines[1] ? normalizeScoreCp(initRes.lines[1]).cp : null;
-  evals.push({
-    cp: initTop.cp,
-    mate: initTop.mate,
-    bestMoveUci: initRes.bestMoveUci,
-    secondLineCp: initSecond,
-  });
+  evals.push(await evaluatePosition(parsed.initialFen));
 
   if (shouldAbort()) {
     throw new Error('Analysis cancelled.');
@@ -365,15 +504,7 @@ export async function runAutomatedGameReview(
       throw new Error('Analysis cancelled.');
     }
     const mv = parsed.moves[i];
-    const res = await stockfishEngine.evaluatePositionOnce(mv.fenAfter, depth, 2, settings);
-    const top = normalizeScoreCp(res.lines[0]);
-    const second = res.lines[1] ? normalizeScoreCp(res.lines[1]).cp : null;
-    evals.push({
-      cp: top.cp,
-      mate: top.mate,
-      bestMoveUci: res.bestMoveUci,
-      secondLineCp: second,
-    });
+    evals.push(await evaluatePosition(mv.fenAfter));
     onProgress(i + 2, totalPositions, `Analyzing move ${mv.moveNumber}${mv.color === 'w' ? '.' : '...'} ${mv.san}`);
   }
 
@@ -381,8 +512,10 @@ export async function runAutomatedGameReview(
   const analyzedMoves: AnalyzedMove[] = [];
   const whiteCounts = createEmptyCounts();
   const blackCounts = createEmptyCounts();
-  const whiteWinLosses: number[] = [];
-  const blackWinLosses: number[] = [];
+  const whiteSamples: AccuracySample[] = [];
+  const blackSamples: AccuracySample[] = [];
+  const whiteAllSamples: AccuracySample[] = [];
+  const blackAllSamples: AccuracySample[] = [];
 
   const isStandardStart =
     parsed.initialFen.startsWith('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR');
@@ -399,18 +532,15 @@ export async function runAutomatedGameReview(
     const after = evals[i + 1];
 
     const moverIsWhite = mv.color === 'w';
-    const winBefore = moverIsWhite
-      ? evalToWinPercent(before.cp, before.mate)
-      : 100 - evalToWinPercent(before.cp, before.mate);
-    const winAfter = moverIsWhite
-      ? evalToWinPercent(after.cp, after.mate)
-      : 100 - evalToWinPercent(after.cp, after.mate);
-
-    const winLoss = Math.max(0, winBefore - winAfter);
-    const cpLoss = Math.max(0, moverIsWhite ? before.cp - after.cp : after.cp - before.cp);
-
-    if (moverIsWhite) whiteWinLosses.push(winLoss);
-    else blackWinLosses.push(winLoss);
+    const { winBefore, effectiveLoss } = computeEffectiveWinLoss(
+      before,
+      after,
+      moverIsWhite,
+      after.isCheckmate
+    );
+    const cpLoss = after.isCheckmate
+      ? 0
+      : Math.max(0, moverIsWhite ? before.cp - after.cp : after.cp - before.cp);
 
     // Opening matching
     let isBook = false;
@@ -445,8 +575,25 @@ export async function runAutomatedGameReview(
       after,
     });
 
-    if (moverIsWhite) whiteCounts[classification]++;
-    else blackCounts[classification]++;
+    const sample: AccuracySample = {
+      winBefore,
+      effectiveLoss: isBook || mv.legalMovesCount === 1 ? 0 : effectiveLoss,
+      isBest:
+        isBook ||
+        mv.legalMovesCount === 1 ||
+        after.isCheckmate ||
+        mv.uci === (before.bestMoveUci || mv.uci),
+    };
+
+    if (moverIsWhite) {
+      whiteAllSamples.push(sample);
+      if (!isBook && mv.legalMovesCount > 1) whiteSamples.push(sample);
+      whiteCounts[classification]++;
+    } else {
+      blackAllSamples.push(sample);
+      if (!isBook && mv.legalMovesCount > 1) blackSamples.push(sample);
+      blackCounts[classification]++;
+    }
 
     analyzedMoves.push({
       ply: mv.ply,
@@ -472,15 +619,15 @@ export async function runAutomatedGameReview(
     });
   }
 
-  const calcAccuracy = (losses: number[]) => {
-    if (losses.length === 0) return 100;
-    const avgLoss = losses.reduce((a, b) => a + b, 0) / losses.length;
-    const acc = 103.1668 * Math.exp(-0.04354 * avgLoss) - 3.1669;
-    return Math.round(Math.max(0, Math.min(100, acc)) * 10) / 10;
-  };
-
   const now = Date.now();
   const title = `${parsed.white} vs ${parsed.black}`;
+
+  const whiteAccuracy = calcPlayerAccuracy(
+    whiteSamples.length > 0 ? whiteSamples : whiteAllSamples
+  );
+  const blackAccuracy = calcPlayerAccuracy(
+    blackSamples.length > 0 ? blackSamples : blackAllSamples
+  );
 
   return {
     id: `game_${now}_${Math.random().toString(36).slice(2, 7)}`,
@@ -496,8 +643,8 @@ export async function runAutomatedGameReview(
     updatedAt: now,
     saved: false,
     depthPreset,
-    whiteAccuracy: calcAccuracy(whiteWinLosses),
-    blackAccuracy: calcAccuracy(blackWinLosses),
+    whiteAccuracy,
+    blackAccuracy,
     openingName: finalOpeningName,
     ecoCode: finalEcoCode,
     moves: analyzedMoves,

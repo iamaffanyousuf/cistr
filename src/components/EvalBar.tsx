@@ -8,7 +8,7 @@ interface EvalBarProps {
   orientation?: 'vertical' | 'horizontal';
 }
 
-export const EvalBar: React.FC<EvalBarProps> = ({
+export const EvalBar: React.FC<EvalBarProps> = React.memo(({
   scoreCp,
   scoreMate,
   flipped,
@@ -98,4 +98,4 @@ export const EvalBar: React.FC<EvalBarProps> = ({
       </span>
     </div>
   );
-};
+});

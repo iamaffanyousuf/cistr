@@ -17,9 +17,9 @@ const KEY_ACTIVE_SESSION = 'active_session_v1';
 const MAX_RECENT_ANALYSES = 5;
 
 export function getBalancedThreadDefault(): number {
-  if (typeof navigator === 'undefined') return 2;
+  if (typeof navigator === 'undefined') return 1;
   const cores = navigator.hardwareConcurrency || 4;
-  return Math.max(1, Math.min(4, Math.floor(cores / 2)));
+  return Math.max(1, Math.min(2, Math.floor(cores / 2)));
 }
 
 export const DEFAULT_SETTINGS: UserSettings = {
@@ -39,9 +39,13 @@ export const DEFAULT_SETTINGS: UserSettings = {
   enginePlayStrength: 12,
 };
 
+let dbPromise: Promise<IDBDatabase> | null = null;
+
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
+      dbPromise = null;
       reject(new Error('IndexedDB unavailable'));
       return;
     }
@@ -52,9 +56,23 @@ function openDb(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_NAME);
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error('Failed to open IndexedDB'));
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = null;
+      };
+      db.onclose = () => {
+        dbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      dbPromise = null;
+      reject(req.error || new Error('Failed to open IndexedDB'));
+    };
   });
+  return dbPromise;
 }
 
 async function idbGet<T>(key: string): Promise<T | null> {
@@ -77,7 +95,7 @@ async function idbGet<T>(key: string): Promise<T | null> {
   }
 }
 
-async function idbSet<T>(key: string, value: T): Promise<void> {
+async function idbSet<T>(key: string, value: T, preSerializedJson?: string): Promise<void> {
   try {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
@@ -91,7 +109,7 @@ async function idbSet<T>(key: string, value: T): Promise<void> {
     // Fallback to localStorage
   }
   try {
-    localStorage.setItem(`ks_${key}`, JSON.stringify(value));
+    localStorage.setItem(`ks_${key}`, preSerializedJson ?? JSON.stringify(value));
   } catch {
     // Ignore quota errors in fallback mirror
   }
@@ -301,12 +319,14 @@ export async function loadActiveSession(): Promise<ActiveWorkspaceSession | null
 }
 
 export function saveActiveSession(session: ActiveWorkspaceSession): void {
+  let serialized: string | undefined;
   try {
+    serialized = JSON.stringify(session);
     if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(`ks_${KEY_ACTIVE_SESSION}`, JSON.stringify(session));
+      localStorage.setItem(`ks_${KEY_ACTIVE_SESSION}`, serialized);
     }
   } catch {
     // Ignore quota errors; IndexedDB write below still persists
   }
-  void idbSet(KEY_ACTIVE_SESSION, session);
+  void idbSet(KEY_ACTIVE_SESSION, session, serialized);
 }

@@ -11,6 +11,7 @@ import {
 import React, { useRef, useState } from 'react';
 import { BOARD_THEMES, BOARD_THEME_LIST, PIECE_THEME_LIST } from '../data/themes';
 import { DEPTH_PRESET_CONFIG } from '../services/reviewAnalyzer';
+import { getEnginePlayLevelElo } from '../services/stockfishEngine';
 import {
   buildBackupPayload,
   DEFAULT_SETTINGS,
@@ -40,7 +41,7 @@ interface SettingsViewProps {
   onOpenAbout: () => void;
 }
 
-export const SettingsView: React.FC<SettingsViewProps> = ({
+export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   settings,
   onUpdateSettings,
   onDataRestored,
@@ -437,7 +438,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 Play vs Stockfish Strength
               </label>
               <span className="text-xs font-mono tabular-nums text-[#96bc4b]">
-                Level {settings.enginePlayStrength} / 20
+                Level {settings.enginePlayStrength} / 20 ({getEnginePlayLevelElo(settings.enginePlayStrength)})
               </span>
             </div>
             <input
@@ -451,7 +452,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               className="w-full accent-[#81b64c]"
             />
             <p className="text-[11px] text-[#8d877f] mt-1">
-              Controls Stockfish Skill Level when playing from the Board Editor or Review board.
+              Calibrated strength curve from beginner (~400) to full engine strength when playing from the Board Editor or Review board.
             </p>
           </div>
         </div>
@@ -606,4 +607,4 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </section>
     </div>
   );
-};
+});

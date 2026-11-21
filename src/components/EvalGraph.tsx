@@ -8,28 +8,43 @@ interface EvalGraphProps {
   onSelectPly: (ply: number) => void;
 }
 
-export const EvalGraph: React.FC<EvalGraphProps> = ({ moves, currentPly, onSelectPly }) => {
-  if (moves.length === 0) return null;
-
+export const EvalGraph: React.FC<EvalGraphProps> = React.memo(({ moves, currentPly, onSelectPly }) => {
   const width = 320;
   const height = 64;
 
-  // Build points: ply 0 + every move's evalAfter
-  const points: Array<{ ply: number; pct: number; classification?: string }> = [
-    { ply: 0, pct: evalToWinPercent(moves[0].evalCpBefore, moves[0].evalMateBefore) },
-    ...moves.map((m) => ({
-      ply: m.ply,
-      pct: evalToWinPercent(m.evalCpAfter, m.evalMateAfter),
-      classification: m.classification,
-    })),
-  ];
+  const { points, maxPly, lineCoords, areaCoords } = React.useMemo(() => {
+    if (moves.length === 0) {
+      return {
+        points: [] as Array<{ ply: number; pct: number; classification?: string }>,
+        maxPly: 1,
+        lineCoords: '',
+        areaCoords: '',
+      };
+    }
+    const pts: Array<{ ply: number; pct: number; classification?: string }> = [
+      { ply: 0, pct: evalToWinPercent(moves[0].evalCpBefore, moves[0].evalMateBefore) },
+      ...moves.map((m) => ({
+        ply: m.ply,
+        pct: evalToWinPercent(m.evalCpAfter, m.evalMateAfter),
+        classification: m.classification,
+      })),
+    ];
+    const max = Math.max(1, pts.length - 1);
+    const coords = pts
+      .map((p) => `${((p.ply / max) * width).toFixed(1)},${(height - (p.pct / 100) * height).toFixed(1)}`)
+      .join(' ');
+    return {
+      points: pts,
+      maxPly: max,
+      lineCoords: coords,
+      areaCoords: `0,${height} ${coords} ${width},${height}`,
+    };
+  }, [moves]);
 
-  const maxPly = Math.max(1, points.length - 1);
+  if (points.length === 0) return null;
+
   const toX = (ply: number) => (ply / maxPly) * width;
   const toY = (pct: number) => height - (pct / 100) * height;
-
-  const lineCoords = points.map((p) => `${toX(p.ply).toFixed(1)},${toY(p.pct).toFixed(1)}`).join(' ');
-  const areaCoords = `0,${height} ${lineCoords} ${width},${height}`;
 
   const activeX = toX(Math.min(currentPly, maxPly));
   const activePoint = points[Math.min(currentPly, maxPly)];
@@ -95,4 +110,4 @@ export const EvalGraph: React.FC<EvalGraphProps> = ({ moves, currentPly, onSelec
       </svg>
     </div>
   );
-};
+});

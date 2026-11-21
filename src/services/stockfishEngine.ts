@@ -388,8 +388,27 @@ class StockfishEngineService {
 
       return new Promise<{ bestMoveUci: string; lines: EngineLine[] }>((resolve) => {
         const turnMultiplier = fen.split(' ')[1] === 'b' ? -1 : 1;
-        const linesMap = new Map<number, EngineLine>();
+        const linesMap = new Map<
+          number,
+          {
+            multipv: number;
+            depth: number;
+            scoreCp: number | null;
+            scoreMate: number | null;
+            pv: string[];
+            nodes: number;
+            nps: number;
+          }
+        >();
         let settled = false;
+
+        const buildLines = (withSan: boolean): EngineLine[] =>
+          Array.from(linesMap.values())
+            .sort((a, b) => a.multipv - b.multipv)
+            .map((entry) => ({
+              ...entry,
+              pvSan: withSan ? pvUciToSan(fen, entry.pv, 8) : [],
+            }));
 
         const cleanup = () => {
           this.messageListeners.delete(listener);
@@ -402,7 +421,7 @@ class StockfishEngineService {
           if (settled) return;
           settled = true;
           cleanup();
-          const sorted = Array.from(linesMap.values()).sort((a, b) => a.multipv - b.multipv);
+          const sorted = buildLines(Boolean(onProgress));
           resolve({
             bestMoveUci: sorted[0]?.pv[0] || '',
             lines: sorted,
@@ -418,19 +437,17 @@ class StockfishEngineService {
             const whiteCp = parsed.scoreCp !== null ? parsed.scoreCp * turnMultiplier : null;
             const whiteMate = parsed.scoreMate !== null ? parsed.scoreMate * turnMultiplier : null;
 
-            const entry: EngineLine = {
+            linesMap.set(parsed.multipv, {
               multipv: parsed.multipv,
               depth: parsed.depth,
               scoreCp: whiteCp,
               scoreMate: whiteMate,
               pv: parsed.pv,
-              pvSan: pvUciToSan(fen, parsed.pv, 8),
               nodes: parsed.nodes,
               nps: parsed.nps,
-            };
-            linesMap.set(parsed.multipv, entry);
+            });
             if (onProgress) {
-              onProgress(Array.from(linesMap.values()).sort((a, b) => a.multipv - b.multipv));
+              onProgress(buildLines(true));
             }
           }
 
@@ -438,7 +455,7 @@ class StockfishEngineService {
             settled = true;
             cleanup();
             const bestMoveUci = rawLine.split(/\s+/)[1] || '';
-            const sorted = Array.from(linesMap.values()).sort((a, b) => a.multipv - b.multipv);
+            const sorted = buildLines(Boolean(onProgress));
             resolve({
               bestMoveUci: bestMoveUci === '(none)' ? '' : bestMoveUci,
               lines: sorted,
@@ -484,7 +501,18 @@ class StockfishEngineService {
       }
 
       const turnMultiplier = fen.split(' ')[1] === 'b' ? -1 : 1;
-      const linesMap = new Map<number, EngineLine>();
+      const linesMap = new Map<
+        number,
+        {
+          multipv: number;
+          depth: number;
+          scoreCp: number | null;
+          scoreMate: number | null;
+          pv: string[];
+          nodes: number;
+          nps: number;
+        }
+      >();
       let cancelled = false;
       let lastEmit = 0;
       let prevCount = 0;
@@ -500,10 +528,13 @@ class StockfishEngineService {
       const emitNow = (finished: boolean) => {
         clearEmitTimer();
         lastEmit = performance.now();
-        onUpdate(
-          Array.from(linesMap.values()).sort((a, b) => a.multipv - b.multipv),
-          finished
-        );
+        const sorted = Array.from(linesMap.values())
+          .sort((a, b) => a.multipv - b.multipv)
+          .map((entry) => ({
+            ...entry,
+            pvSan: pvUciToSan(fen, entry.pv, 8),
+          }));
+        onUpdate(sorted, finished);
       };
 
       const cleanup = () => {
@@ -535,7 +566,6 @@ class StockfishEngineService {
             scoreCp: whiteCp,
             scoreMate: whiteMate,
             pv: parsed.pv,
-            pvSan: pvUciToSan(fen, parsed.pv, 8),
             nodes: parsed.nodes,
             nps: parsed.nps,
           });
@@ -544,14 +574,14 @@ class StockfishEngineService {
           prevCount = linesMap.size;
           const elapsed = performance.now() - lastEmit;
 
-          if (countGrew || elapsed >= 70 || parsed.depth >= maxDepth) {
+          if (countGrew || elapsed >= 140 || parsed.depth >= maxDepth) {
             emitNow(false);
           } else if (emitTimer === null) {
             emitTimer = window.setTimeout(() => {
               if (!cancelled && myToken === this.searchToken) {
                 emitNow(false);
               }
-            }, Math.max(10, 70 - elapsed));
+            }, Math.max(20, 140 - elapsed));
           }
         }
 
@@ -584,7 +614,31 @@ class StockfishEngineService {
     skillLevel: number,
     settings: Pick<UserSettings, 'threads' | 'hashMb'>
   ): Promise<string> {
+    let legalMoves: Array<{ from: string; to: string; promotion?: string }> = [];
+    try {
+      const ch = new Chess(fen);
+      legalMoves = ch.moves({ verbose: true });
+    } catch {
+      return '';
+    }
+
+    if (legalMoves.length === 0) return '';
+    if (legalMoves.length === 1) {
+      const m = legalMoves[0];
+      return `${m.from}${m.to}${m.promotion || ''}`;
+    }
+
+    const level = Math.max(1, Math.min(20, Math.round(skillLevel)));
+    const profile = PLAY_LEVEL_PROFILES[level - 1];
+
+    // Intentional blunder/oversight chance for beginner levels (1..5)
+    if (profile.randomMoveProb > 0 && Math.random() < profile.randomMoveProb) {
+      const picked = legalMoves[Math.floor(Math.random() * legalMoves.length)];
+      return `${picked.from}${picked.to}${picked.promotion || ''}`;
+    }
+
     const myToken = ++this.searchToken;
+    const effectiveMultiPv = Math.max(1, Math.min(profile.multiPv, legalMoves.length));
 
     const moveResult = await this.runSerialized(async () => {
       const canProceed = await this.ensureIdle(myToken, settings);
@@ -594,12 +648,47 @@ class StockfishEngineService {
 
       return new Promise<string>((resolve) => {
         let settled = false;
+        const candidatesMap = new Map<
+          number,
+          { moveUci: string; evalCp: number; depth: number }
+        >();
 
         const cleanup = () => {
           this.messageListeners.delete(listener);
           if (this.activeCancel === cancel) {
             this.activeCancel = null;
           }
+        };
+
+        const pickMoveFromCandidates = (fallbackBest: string): string => {
+          const candidates = Array.from(candidatesMap.values()).sort(
+            (a, b) => b.evalCp - a.evalCp
+          );
+          if (candidates.length === 0) return fallbackBest;
+          if (profile.tempCp <= 0 || candidates.length === 1) {
+            return candidates[0].moveUci || fallbackBest;
+          }
+
+          const bestEval = candidates[0].evalCp;
+          const pool = candidates.filter(
+            (c) => bestEval - c.evalCp <= profile.maxDropCp
+          );
+          const activePool = pool.length > 0 ? pool : [candidates[0]];
+
+          const weights = activePool.map((c) =>
+            Math.exp(-Math.max(0, bestEval - c.evalCp) / profile.tempCp)
+          );
+          const totalWeight = weights.reduce((acc, w) => acc + w, 0);
+          if (totalWeight <= 0) return activePool[0].moveUci || fallbackBest;
+
+          let r = Math.random() * totalWeight;
+          for (let i = 0; i < activePool.length; i++) {
+            r -= weights[i];
+            if (r <= 0) {
+              return activePool[i].moveUci || fallbackBest;
+            }
+          }
+          return activePool[activePool.length - 1].moveUci || fallbackBest;
         };
 
         const cancel = () => {
@@ -613,34 +702,90 @@ class StockfishEngineService {
 
         const listener = (rawLine: string) => {
           if (settled || myToken !== this.searchToken) return;
+          const parsed = parseInfoLine(rawLine);
+          if (parsed && parsed.multipv <= effectiveMultiPv && parsed.pv[0]) {
+            const evalCp =
+              parsed.scoreMate !== null
+                ? parsed.scoreMate > 0
+                  ? 10000 - parsed.scoreMate * 10
+                  : -10000 - parsed.scoreMate * 10
+                : parsed.scoreCp ?? 0;
+            candidatesMap.set(parsed.multipv, {
+              moveUci: parsed.pv[0],
+              evalCp,
+              depth: parsed.depth,
+            });
+          }
+
           if (rawLine.startsWith('bestmove ')) {
             settled = true;
             cleanup();
             const best = rawLine.split(/\s+/)[1] || '';
-            resolve(best === '(none)' ? '' : best);
+            const fallbackBest = best === '(none)' ? '' : best;
+            resolve(pickMoveFromCandidates(fallbackBest));
           }
         };
 
         this.messageListeners.add(listener);
-        const clampedSkill = Math.max(1, Math.min(20, skillLevel));
-        const movetime = clampedSkill <= 5 ? 180 : clampedSkill <= 12 ? 360 : 650;
-        if (this.currentMultiPv !== 1) {
-          this.currentMultiPv = 1;
-          this.send('setoption name MultiPV value 1');
+        if (this.currentMultiPv !== effectiveMultiPv) {
+          this.currentMultiPv = effectiveMultiPv;
+          this.send(`setoption name MultiPV value ${effectiveMultiPv}`);
         }
-        if (this.currentSkill !== clampedSkill) {
-          this.currentSkill = clampedSkill;
-          this.send(`setoption name Skill Level value ${clampedSkill}`);
+        if (this.currentSkill !== 20) {
+          this.currentSkill = 20;
+          this.send('setoption name Skill Level value 20');
         }
         this.stopSent = false;
         this.searching = true;
         this.send(`position fen ${fen}`);
-        this.send(`go movetime ${movetime}`);
+        if (profile.movetimeMs) {
+          this.send(`go movetime ${profile.movetimeMs}`);
+        } else {
+          this.send(`go depth ${profile.depth}`);
+        }
       });
     });
 
     return moveResult ?? '';
   }
+}
+
+interface PlayLevelProfile {
+  depth: number;
+  movetimeMs?: number;
+  multiPv: number;
+  tempCp: number;
+  maxDropCp: number;
+  randomMoveProb: number;
+  approxElo: string;
+}
+
+const PLAY_LEVEL_PROFILES: PlayLevelProfile[] = [
+  { depth: 2, multiPv: 12, tempCp: 260, maxDropCp: 650, randomMoveProb: 0.28, approxElo: '~400' },
+  { depth: 2, multiPv: 10, tempCp: 190, maxDropCp: 500, randomMoveProb: 0.16, approxElo: '~550' },
+  { depth: 3, multiPv: 8, tempCp: 140, maxDropCp: 380, randomMoveProb: 0.09, approxElo: '~700' },
+  { depth: 3, multiPv: 8, tempCp: 105, maxDropCp: 280, randomMoveProb: 0.04, approxElo: '~850' },
+  { depth: 4, multiPv: 6, tempCp: 80, maxDropCp: 220, randomMoveProb: 0.01, approxElo: '~1000' },
+  { depth: 4, multiPv: 6, tempCp: 62, maxDropCp: 170, randomMoveProb: 0, approxElo: '~1150' },
+  { depth: 5, multiPv: 5, tempCp: 48, maxDropCp: 135, randomMoveProb: 0, approxElo: '~1250' },
+  { depth: 6, multiPv: 5, tempCp: 36, maxDropCp: 105, randomMoveProb: 0, approxElo: '~1350' },
+  { depth: 6, multiPv: 4, tempCp: 27, maxDropCp: 85, randomMoveProb: 0, approxElo: '~1450' },
+  { depth: 7, multiPv: 4, tempCp: 20, maxDropCp: 65, randomMoveProb: 0, approxElo: '~1550' },
+  { depth: 8, multiPv: 3, tempCp: 15, maxDropCp: 50, randomMoveProb: 0, approxElo: '~1700' },
+  { depth: 9, multiPv: 3, tempCp: 11, maxDropCp: 38, randomMoveProb: 0, approxElo: '~1850' },
+  { depth: 10, multiPv: 3, tempCp: 8, maxDropCp: 28, randomMoveProb: 0, approxElo: '~2000' },
+  { depth: 11, multiPv: 2, tempCp: 5, maxDropCp: 18, randomMoveProb: 0, approxElo: '~2150' },
+  { depth: 12, multiPv: 2, tempCp: 3, maxDropCp: 10, randomMoveProb: 0, approxElo: '~2300' },
+  { depth: 13, multiPv: 1, tempCp: 0, maxDropCp: 0, randomMoveProb: 0, approxElo: '~2450' },
+  { depth: 14, multiPv: 1, tempCp: 0, maxDropCp: 0, randomMoveProb: 0, approxElo: '~2600' },
+  { depth: 15, multiPv: 1, tempCp: 0, maxDropCp: 0, randomMoveProb: 0, approxElo: '~2750' },
+  { depth: 16, multiPv: 1, tempCp: 0, maxDropCp: 0, randomMoveProb: 0, approxElo: '~2900' },
+  { depth: 18, movetimeMs: 850, multiPv: 1, tempCp: 0, maxDropCp: 0, randomMoveProb: 0, approxElo: 'Max' },
+];
+
+export function getEnginePlayLevelElo(level: number): string {
+  const clamped = Math.max(1, Math.min(20, Math.round(level)));
+  return PLAY_LEVEL_PROFILES[clamped - 1].approxElo;
 }
 
 export const stockfishEngine = new StockfishEngineService();

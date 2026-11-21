@@ -87,7 +87,7 @@ interface MoveBadgeProps {
   size?: 'sm' | 'md';
 }
 
-export const MoveBadge: React.FC<MoveBadgeProps> = ({ classification, size = 'sm' }) => {
+export const MoveBadge: React.FC<MoveBadgeProps> = React.memo(({ classification, size = 'sm' }) => {
   const meta = CLASSIFICATION_META[classification];
   const dim = size === 'sm' ? 'w-4 h-4 text-[9px]' : 'w-5 h-5 text-[10px]';
 
@@ -115,4 +115,4 @@ export const MoveBadge: React.FC<MoveBadgeProps> = ({ classification, size = 'sm
       )}
     </span>
   );
-};
+});

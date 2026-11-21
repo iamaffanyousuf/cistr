@@ -25,7 +25,7 @@ function formatDate(ts: number): string {
   }
 }
 
-export const AnalyzedGamesView: React.FC<AnalyzedGamesViewProps> = ({
+export const AnalyzedGamesView: React.FC<AnalyzedGamesViewProps> = React.memo(({
   recentGames,
   savedGames,
   activeGameId,
@@ -187,4 +187,4 @@ export const AnalyzedGamesView: React.FC<AnalyzedGamesViewProps> = ({
       </section>
     </div>
   );
-};
+});

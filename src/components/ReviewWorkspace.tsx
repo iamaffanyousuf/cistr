@@ -25,7 +25,7 @@ import {
   normalizeScoreCp,
   PositionEvalSnapshot,
 } from '../services/reviewAnalyzer';
-import { stockfishEngine } from '../services/stockfishEngine';
+import { getEnginePlayLevelElo, stockfishEngine } from '../services/stockfishEngine';
 import {
   AnalysisDepthPreset,
   AnalyzedMove,
@@ -173,6 +173,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
   const moveListRef = useRef<HTMLDivElement | null>(null);
   const stripScrollRef = useRef<HTMLDivElement | null>(null);
   const evalCacheRef = useRef<Map<string, PositionEvalSnapshot>>(new Map());
+  const linesCacheRef = useRef<Map<string, EngineLine[]>>(new Map());
   const activeBranchRef = useRef<BranchMoveEntry | null>(null);
   const prevReportIdRef = useRef<string | null>(report?.id ?? null);
   const prevCustomFenRef = useRef<string | null>(customFen);
@@ -181,6 +182,38 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
       ? `${playVsEngineConfig.humanColor}:${playVsEngineConfig.startFen}`
       : null
   );
+  const [isPageVisible, setIsPageVisible] = useState<boolean>(() =>
+    typeof document === 'undefined' ? true : document.visibilityState !== 'hidden'
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onVisibilityChange = () => {
+      setIsPageVisible(document.visibilityState !== 'hidden');
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, []);
+
+  const setBoundedEvalCache = useCallback((fenKey: string, snap: PositionEvalSnapshot) => {
+    const cache = evalCacheRef.current;
+    if (cache.has(fenKey)) cache.delete(fenKey);
+    cache.set(fenKey, snap);
+    if (cache.size > 300) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
+  }, []);
+
+  const setBoundedLinesCache = useCallback((cacheKey: string, lines: EngineLine[]) => {
+    const cache = linesCacheRef.current;
+    if (cache.has(cacheKey)) cache.delete(cacheKey);
+    cache.set(cacheKey, lines);
+    if (cache.size > 120) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
+  }, []);
 
   useEffect(() => {
     if (focusTabSignal) {
@@ -649,9 +682,9 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
     });
   }, []);
 
-  // Run continuous Stockfish MultiPV=3 analysis on current board position
+  // Run continuous Stockfish analysis on current board position (paused when hidden, cached in LRU)
   useEffect(() => {
-    if (!isActive || reviewProgress.active || isPlayingEngine) {
+    if (!isActive || !isPageVisible || reviewProgress.active || isPlayingEngine) {
       setIsEngineEvaluating(false);
       return;
     }
@@ -659,7 +692,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
     if (terminalPositionStatus) {
       if (terminalPositionStatus.checkmateTurn) {
         const turn = terminalPositionStatus.checkmateTurn;
-        evalCacheRef.current.set(baseFen, {
+        setBoundedEvalCache(baseFen, {
           cp: turn === 'w' ? -10000 : 10000,
           mate: turn === 'w' ? -1 : 1,
           bestMoveUci: '',
@@ -667,7 +700,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
           depth: 99,
         });
       } else {
-        evalCacheRef.current.set(baseFen, {
+        setBoundedEvalCache(baseFen, {
           cp: 0,
           mate: null,
           bestMoveUci: '',
@@ -682,10 +715,30 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
       return;
     }
 
+    const interactiveDepth = DEPTH_PRESET_CONFIG[settings.depthPreset].interactiveDepth;
+    const requestedMultiPv = activeTab === 'engine' ? 3 : 2;
+    const linesCacheKey = `${baseFen}|${requestedMultiPv}|${interactiveDepth}`;
+    const cachedLines =
+      linesCacheRef.current.get(linesCacheKey) ||
+      (requestedMultiPv < 3
+        ? linesCacheRef.current.get(`${baseFen}|3|${interactiveDepth}`)
+        : undefined);
+
+    if (cachedLines && cachedLines.length > 0) {
+      setEngineLines(cachedLines.slice(0, requestedMultiPv));
+      setEngineError(null);
+      setIsEngineEvaluating(false);
+      const snap = linesToEvalSnapshot(cachedLines);
+      if (snap) {
+        setBoundedEvalCache(baseFen, snap);
+        classifyPendingBranchMoves();
+      }
+      return;
+    }
+
     let cancelFn: (() => void) | null = null;
     let active = true;
 
-    const interactiveDepth = DEPTH_PRESET_CONFIG[settings.depthPreset].interactiveDepth;
     setEngineLines([]);
     setEngineError(null);
     setIsEngineEvaluating(true);
@@ -694,7 +747,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
       .startContinuousAnalysis(
         baseFen,
         interactiveDepth,
-        3,
+        requestedMultiPv,
         { threads: settings.threads, hashMb: settings.hashMb },
         (lines, finished) => {
           if (!active) return;
@@ -702,13 +755,16 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
 
           const snap = linesToEvalSnapshot(lines);
           if (snap) {
-            evalCacheRef.current.set(baseFen, snap);
+            setBoundedEvalCache(baseFen, snap);
             if ((snap.depth ?? 0) >= 5 || finished) {
               classifyPendingBranchMoves();
             }
           }
 
           if (finished) {
+            if (lines.length > 0) {
+              setBoundedLinesCache(linesCacheKey, lines);
+            }
             setIsEngineEvaluating(false);
             // Fallback: if the user played a move before fenBefore was cached, evaluate fenBefore once now
             const currentBranch = activeBranchRef.current;
@@ -728,7 +784,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
                   if (!active || res.lines.length === 0) return;
                   const top = normalizeScoreCp(res.lines[0]);
                   const second = res.lines[1] ? normalizeScoreCp(res.lines[1]).cp : null;
-                  evalCacheRef.current.set(currentBranch.fenBefore, {
+                  setBoundedEvalCache(currentBranch.fenBefore, {
                     cp: top.cp,
                     mate: top.mate,
                     bestMoveUci: res.bestMoveUci || res.lines[0].pv[0] || '',
@@ -765,7 +821,9 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
     };
   }, [
     isActive,
+    isPageVisible,
     baseFen,
+    activeTab,
     terminalPositionStatus,
     reviewProgress.active,
     isPlayingEngine,
@@ -773,6 +831,8 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
     settings.threads,
     settings.hashMb,
     classifyPendingBranchMoves,
+    setBoundedEvalCache,
+    setBoundedLinesCache,
   ]);
 
   // Handle Play vs Stockfish automatic engine move (only when viewing live end of game)
@@ -1285,6 +1345,14 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
     ]
   );
 
+  const handleChangeUserDrawings = useCallback(
+    (arrows: BoardArrow[], highlights: SquareHighlight[]) => {
+      setUserArrows(arrows);
+      setUserHighlights(highlights);
+    },
+    []
+  );
+
   // Best move arrow calculation
   const bestMoveArrow = useMemo(() => {
     if (isPlayingEngine || reviewProgress.active) return null;
@@ -1743,10 +1811,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
                 arrowDrawMode={arrowDrawMode}
                 userArrows={userArrows}
                 userHighlights={userHighlights}
-                onChangeUserDrawings={(arrows, highlights) => {
-                  setUserArrows(arrows);
-                  setUserHighlights(highlights);
-                }}
+                onChangeUserDrawings={handleChangeUserDrawings}
                 onMove={handleBoardMove}
               />
             </div>
@@ -2106,7 +2171,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
                   >
                     {Array.from({ length: 20 }, (_, i) => i + 1).map((lvl) => (
                       <option key={lvl} value={lvl}>
-                        {lvl} / 20{lvl === 20 ? ' (Max)' : lvl === 1 ? ' (Easy)' : ''}
+                        {lvl} / 20 · {getEnginePlayLevelElo(lvl)}
                       </option>
                     ))}
                   </select>

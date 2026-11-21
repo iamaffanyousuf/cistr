@@ -104,7 +104,7 @@ function parseBoardPieces(fen: string): Map<Square, PieceCode> {
   return map;
 }
 
-export const ChessBoard: React.FC<ChessBoardProps> = ({
+export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
   fen,
   themeId,
   pieceThemeId = 'classic',
@@ -712,4 +712,4 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       )}
     </div>
   );
-};
+});

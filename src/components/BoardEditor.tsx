@@ -75,7 +75,7 @@ interface BoardEditorProps {
   onPlayVsStockfish: (fen: string, humanColor: 'w' | 'b') => void;
 }
 
-export const BoardEditor: React.FC<BoardEditorProps> = ({
+export const BoardEditor: React.FC<BoardEditorProps> = React.memo(({
   themeId,
   pieceThemeId,
   onAnalyzeFen,
@@ -521,4 +521,4 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       </div>
     </div>
   );
-};
+});

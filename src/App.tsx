@@ -132,6 +132,10 @@ export default function App() {
 
   const abortRef = useRef(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const currentBoardFenRef = useRef(currentBoardFen);
+  currentBoardFenRef.current = currentBoardFen;
+  const pendingSessionRef = useRef<ActiveWorkspaceSession | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
 
   // Hydrate settings & persisted analyses on boot
   useEffect(() => {
@@ -183,10 +187,10 @@ export default function App() {
     };
   }, []);
 
-  // Persist active workspace session whenever reviewed game, moves, or view state updates
+  // Debounce active workspace session persistence to avoid serializing full reports on every step
   useEffect(() => {
     if (!sessionReady) return;
-    saveActiveSession({
+    const payload: ActiveWorkspaceSession = {
       version: 1,
       view,
       activeReport,
@@ -195,8 +199,45 @@ export default function App() {
       flipped,
       ...workspaceState,
       updatedAt: Date.now(),
-    });
+    };
+    pendingSessionRef.current = payload;
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      if (pendingSessionRef.current) {
+        saveActiveSession(pendingSessionRef.current);
+        pendingSessionRef.current = null;
+      }
+    }, 350);
   }, [sessionReady, view, activeReport, customFen, playVsEngineConfig, flipped, workspaceState]);
+
+  // Flush any pending session write immediately before tab hide/unload
+  useEffect(() => {
+    const flushPending = () => {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      if (pendingSessionRef.current) {
+        saveActiveSession(pendingSessionRef.current);
+        pendingSessionRef.current = null;
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushPending();
+    };
+    window.addEventListener('pagehide', flushPending);
+    window.addEventListener('beforeunload', flushPending);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      flushPending();
+      window.removeEventListener('pagehide', flushPending);
+      window.removeEventListener('beforeunload', flushPending);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, []);
 
   // Keep browser / hardware Back & Forward button switching between app tabs cleanly
   const navigateView = useCallback((nextView: AppView) => {
@@ -392,10 +433,10 @@ export default function App() {
   );
 
   const handleStopPlayVsEngine = useCallback(() => {
-    setCustomFen(currentBoardFen);
+    setCustomFen(currentBoardFenRef.current);
     setPlayVsEngineConfig(null);
     setFocusTabSignal({ tab: 'engine', nonce: Date.now() });
-  }, [currentBoardFen]);
+  }, []);
 
   const handleClearCustomFen = useCallback(() => {
     setCustomFen(null);
@@ -406,6 +447,22 @@ export default function App() {
     setActiveReport(null);
     setCustomFen(null);
   }, []);
+
+  const handleOpenImport = useCallback(() => setImportOpen(true), []);
+  const handleOpenAbout = useCallback(() => setAboutOpen(true), []);
+  const handleDataRestored = useCallback(
+    (data: {
+      settings: UserSettings;
+      recentGames: GameReviewReport[];
+      savedGames: GameReviewReport[];
+    }) => {
+      setSettings(data.settings);
+      setRecentGames(data.recentGames);
+      setSavedGames(data.savedGames);
+      setActiveReport((prev) => prev || data.recentGames[0] || null);
+    },
+    []
+  );
 
   const isActiveReportSaved = Boolean(
     activeReport &&
@@ -732,7 +789,7 @@ export default function App() {
             onSessionStateChange={setWorkspaceState}
             onClearCustomFen={handleClearCustomFen}
             onCancelReview={handleCancelReview}
-            onOpenImport={() => setImportOpen(true)}
+            onOpenImport={handleOpenImport}
             onUpdateSettings={handleUpdateSettings}
             onCurrentFenChange={setCurrentBoardFen}
             onCurrentPgnChange={setCurrentGamePgn}
@@ -760,7 +817,7 @@ export default function App() {
               onOpenGame={handleOpenGame}
               onToggleSave={handleToggleSave}
               onDeleteGame={handleDeleteGame}
-              onOpenImport={() => setImportOpen(true)}
+              onOpenImport={handleOpenImport}
             />
           </div>
         )}
@@ -770,15 +827,8 @@ export default function App() {
             <SettingsView
               settings={settings}
               onUpdateSettings={handleUpdateSettings}
-              onOpenAbout={() => setAboutOpen(true)}
-              onDataRestored={(data) => {
-                setSettings(data.settings);
-                setRecentGames(data.recentGames);
-                setSavedGames(data.savedGames);
-                if (!activeReport && data.recentGames.length > 0) {
-                  setActiveReport(data.recentGames[0]);
-                }
-              }}
+              onOpenAbout={handleOpenAbout}
+              onDataRestored={handleDataRestored}
             />
           </div>
         )}
