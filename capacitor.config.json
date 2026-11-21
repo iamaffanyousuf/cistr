@@ -1,6 +1,6 @@
 {
-  "appId": "com.knightscope.chess",
-  "appName": "KnightScope",
+  "appId": "com.cistr.chess",
+  "appName": "cistr",
   "webDir": "dist",
   "bundledWebRuntime": false,
   "server": {

@@ -110,15 +110,18 @@ export default function App() {
   const [currentBoardFen, setCurrentBoardFen] = useState(
     'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
   );
+  const [currentGamePgn, setCurrentGamePgn] = useState('');
   const [focusTabSignal, setFocusTabSignal] = useState<{
     tab: 'review' | 'engine';
     nonce: number;
+    resetBranch?: boolean;
   } | null>(null);
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [copiedMenuFen, setCopiedMenuFen] = useState(false);
+  const [copiedMenuPgn, setCopiedMenuPgn] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [reviewProgress, setReviewProgress] = useState<ReviewProgressState>({
     active: false,
@@ -373,7 +376,7 @@ export default function App() {
       setPlayVsEngineConfig(null);
       setCustomFen(fen);
       navigateView('review');
-      setFocusTabSignal({ tab: 'engine', nonce: Date.now() });
+      setFocusTabSignal({ tab: 'engine', nonce: Date.now(), resetBranch: true });
     },
     [navigateView]
   );
@@ -447,7 +450,7 @@ export default function App() {
             onClick={() => navigateView('review')}
             className="text-lg font-bold tracking-tight text-[#f3f0ea] whitespace-nowrap shrink-0 hover:text-[#81b64c] transition-colors"
           >
-            KnightScope
+            cistr
           </button>
 
           {/* Zone 2: Concise single-line nav links */}
@@ -525,7 +528,27 @@ export default function App() {
                     ) : (
                       <Copy className="w-4 h-4 text-[#b5b0a8]" />
                     )}
-                    {copiedMenuFen ? 'Copied Position FEN' : 'Copy Current Position'}
+                    {copiedMenuFen ? 'Copied Position FEN' : 'Copy Current Position (FEN)'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(currentGamePgn).catch(() => {});
+                    setCopiedMenuPgn(true);
+                    setTimeout(() => setCopiedMenuPgn(false), 1600);
+                  }}
+                  className="w-full px-4 py-2.5 text-left text-xs font-medium text-[#edeae4] hover:bg-white/6 flex items-center justify-between transition-colors"
+                >
+                  <span className="flex items-center gap-3">
+                    {copiedMenuPgn ? (
+                      <Check className="w-4 h-4 text-[#81b64c]" />
+                    ) : (
+                      <Copy className="w-4 h-4 text-[#b5b0a8]" />
+                    )}
+                    {copiedMenuPgn ? 'Copied Game PGN' : 'Copy Game PGN'}
                   </span>
                 </button>
 
@@ -668,7 +691,7 @@ export default function App() {
                   className="w-full px-4 py-2.5 text-left text-xs font-medium text-[#edeae4] hover:bg-white/6 flex items-center gap-3 transition-colors"
                 >
                   <Info className="w-4 h-4 text-[#81b64c]" />
-                  <span>About KnightScope</span>
+                  <span>About cistr</span>
                 </button>
               </div>
             )}
@@ -712,6 +735,7 @@ export default function App() {
             onOpenImport={() => setImportOpen(true)}
             onUpdateSettings={handleUpdateSettings}
             onCurrentFenChange={setCurrentBoardFen}
+            onCurrentPgnChange={setCurrentGamePgn}
             onExitPlayVsEngine={handleStopPlayVsEngine}
             onResetBoard={handleResetFreePlay}
             onReviewPgn={handleStartReview}

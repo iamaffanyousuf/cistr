@@ -90,32 +90,82 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
   const [fenError, setFenError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
+  const legalCastling = useMemo(
+    () => ({
+      K: grid[7][4] === 'wK' && grid[7][7] === 'wR',
+      Q: grid[7][4] === 'wK' && grid[7][0] === 'wR',
+      k: grid[0][4] === 'bK' && grid[0][7] === 'bR',
+      q: grid[0][4] === 'bK' && grid[0][0] === 'bR',
+    }),
+    [grid]
+  );
+
+  const effectiveCastling = useMemo(
+    () => ({
+      K: castling.K && legalCastling.K,
+      Q: castling.Q && legalCastling.Q,
+      k: castling.k && legalCastling.k,
+      q: castling.q && legalCastling.q,
+    }),
+    [castling, legalCastling]
+  );
+
   const currentFen = useMemo(() => {
     const placement = gridToPlacement(grid);
     const castlingStr =
-      `${castling.K ? 'K' : ''}${castling.Q ? 'Q' : ''}${castling.k ? 'k' : ''}${castling.q ? 'q' : ''}` ||
+      `${effectiveCastling.K ? 'K' : ''}${effectiveCastling.Q ? 'Q' : ''}${effectiveCastling.k ? 'k' : ''}${effectiveCastling.q ? 'q' : ''}` ||
       '-';
     return `${placement} ${turn} ${castlingStr} - 0 1`;
-  }, [grid, turn, castling]);
+  }, [grid, turn, effectiveCastling]);
 
   const validation = useMemo(() => {
-    try {
-      const c = new Chess(currentFen);
-      const board = c.board();
-      let wk = 0;
-      let bk = 0;
-      for (const row of board) {
-        for (const sq of row) {
-          if (sq?.type === 'k') {
-            if (sq.color === 'w') wk++;
-            else bk++;
-          }
+    let wkPos: [number, number] | null = null;
+    let bkPos: [number, number] | null = null;
+    let wk = 0;
+    let bk = 0;
+
+    for (let r = 0; r < 8; r++) {
+      for (let f = 0; f < 8; f++) {
+        const piece = grid[r][f];
+        if (!piece) continue;
+        if (piece[1] === 'P' && (r === 0 || r === 7)) {
+          return {
+            valid: false,
+            message: 'Pawns cannot be placed on rank 1 or rank 8',
+          };
+        }
+        if (piece === 'wK') {
+          wk++;
+          wkPos = [r, f];
+        } else if (piece === 'bK') {
+          bk++;
+          bkPos = [r, f];
         }
       }
-      if (wk !== 1 || bk !== 1) {
+    }
+
+    if (wk !== 1 || bk !== 1 || !wkPos || !bkPos) {
+      return {
+        valid: false,
+        message: 'Place 1 White King and 1 Black King to analyze or play',
+      };
+    }
+
+    if (Math.abs(wkPos[0] - bkPos[0]) <= 1 && Math.abs(wkPos[1] - bkPos[1]) <= 1) {
+      return {
+        valid: false,
+        message: 'Kings cannot be adjacent to each other',
+      };
+    }
+
+    try {
+      const c = new Chess(currentFen);
+      const nonMovingColor = turn === 'w' ? 'b' : 'w';
+      const nonMovingKingSq = c.findPiece({ type: 'k', color: nonMovingColor })[0];
+      if (nonMovingKingSq && c.isAttacked(nonMovingKingSq, turn)) {
         return {
           valid: false,
-          message: 'Place 1 White King and 1 Black King to analyze or play',
+          message: `${nonMovingColor === 'w' ? 'White' : 'Black'} King is in check on ${turn === 'w' ? 'White' : 'Black'}'s turn — switch Side to Move`,
         };
       }
       return { valid: true, message: 'Legal position ready' };
@@ -125,7 +175,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         message: 'Needs 1 White King, 1 Black King, and valid pawn ranks',
       };
     }
-  }, [currentFen]);
+  }, [grid, currentFen, turn]);
 
   const handleSquareClick = (sq: Square) => {
     const fIdx = FILES.indexOf(sq[0]);
@@ -188,9 +238,9 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
 
   return (
     <div className="w-full max-w-6xl mx-auto px-2.5 sm:px-5 pt-2 pb-20 md:pb-3 md:flex-1 md:h-full md:min-h-0 md:flex md:flex-col">
-      {/* Slim separated icon toolbar right below header */}
-      <div className="w-full flex items-center justify-between gap-3 pb-2 shrink-0">
-        <div className="flex items-center gap-2.5">
+      {/* Slim separated toolbar right below header */}
+      <div className="w-full flex items-center justify-between gap-2 pb-2 shrink-0">
+        <div className="flex items-center gap-2">
           <Tooltip label="Flip board" align="left">
             <button
               type="button"
@@ -225,9 +275,9 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           </Tooltip>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           <Tooltip
-            label={validation.valid ? 'Analyze position' : validation.message}
+            label={validation.valid ? 'Analyze position with Stockfish' : validation.message}
             align="right"
           >
             <button
@@ -235,14 +285,15 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
               disabled={!validation.valid}
               onClick={() => onAnalyzeFen(currentFen)}
               aria-label="Analyze position"
-              className="w-8 h-8 rounded-lg bg-[#81b64c] hover:bg-[#91c45c] disabled:opacity-35 disabled:pointer-events-none text-[#181614] flex items-center justify-center transition-colors"
+              className="h-8 px-2.5 sm:px-3 rounded-lg bg-[#81b64c] hover:bg-[#91c45c] disabled:opacity-35 disabled:pointer-events-none text-xs font-semibold text-[#181614] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
             >
-              <Cpu className="w-4 h-4" />
+              <Cpu className="w-3.5 h-3.5 shrink-0" />
+              <span>Analyze</span>
             </button>
           </Tooltip>
 
           <Tooltip
-            label={validation.valid ? 'Play vs Stockfish' : validation.message}
+            label={validation.valid ? 'Play vs Stockfish from here' : validation.message}
             align="right"
           >
             <button
@@ -250,9 +301,10 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
               disabled={!validation.valid}
               onClick={() => onPlayVsStockfish(currentFen, flipped ? 'b' : 'w')}
               aria-label="Play vs Stockfish"
-              className="w-8 h-8 rounded-lg bg-[#262421] hover:bg-[#35322e] disabled:opacity-35 disabled:pointer-events-none border border-white/8 text-[#81b64c] flex items-center justify-center transition-colors"
+              className="h-8 px-2.5 sm:px-3 rounded-lg bg-[#262421] hover:bg-[#35322e] disabled:opacity-35 disabled:pointer-events-none border border-white/8 text-xs font-medium text-[#81b64c] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
             >
-              <Play className="w-3.5 h-3.5 fill-current" />
+              <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+              <span className="hidden sm:inline">Play</span>
             </button>
           </Tooltip>
         </div>
@@ -379,20 +431,25 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                 Castling Rights
               </span>
               <div className="grid grid-cols-4 gap-1">
-                {(['K', 'Q', 'k', 'q'] as const).map((right) => (
-                  <button
-                    key={right}
-                    type="button"
-                    onClick={() => setCastling((c) => ({ ...c, [right]: !c[right] }))}
-                    className={`min-h-[34px] rounded-lg text-xs font-mono font-semibold border transition-colors ${
-                      castling[right]
-                        ? 'bg-[#81b64c]/20 border-[#81b64c] text-[#b4e080]'
-                        : 'bg-[#1b1917] border-white/8 text-[#7d7870]'
-                    }`}
-                  >
-                    {right}
-                  </button>
-                ))}
+                {(['K', 'Q', 'k', 'q'] as const).map((right) => {
+                  const enabled = effectiveCastling[right];
+                  const canCastle = legalCastling[right];
+                  return (
+                    <button
+                      key={right}
+                      type="button"
+                      disabled={!canCastle}
+                      onClick={() => setCastling((c) => ({ ...c, [right]: !c[right] }))}
+                      className={`min-h-[34px] rounded-lg text-xs font-mono font-semibold border transition-colors disabled:opacity-30 disabled:pointer-events-none ${
+                        enabled
+                          ? 'bg-[#81b64c]/20 border-[#81b64c] text-[#b4e080]'
+                          : 'bg-[#1b1917] border-white/8 text-[#7d7870]'
+                      }`}
+                    >
+                      {right}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -422,6 +479,9 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                   setFenInput(e.target.value);
                   setFenError(null);
                 }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleLoadFen();
+                }}
                 placeholder="Paste FEN to load..."
                 className="flex-1 min-w-0 rounded-lg bg-[#1b1917] border border-white/10 px-3 py-1.5 text-xs font-mono text-[#edeae4] placeholder:text-[#6f6a63] focus:outline-none focus:border-[#81b64c]"
               />
@@ -434,6 +494,28 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
               </button>
             </div>
             {fenError && <p className="text-xs text-red-400">{fenError}</p>}
+          </div>
+
+          {/* Primary Actions */}
+          <div className="pt-2.5 border-t border-white/8 grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={!validation.valid}
+              onClick={() => onAnalyzeFen(currentFen)}
+              className="w-full py-2.5 px-3 rounded-xl bg-[#81b64c] hover:bg-[#91c45c] disabled:opacity-35 disabled:pointer-events-none text-xs font-semibold text-[#181614] inline-flex items-center justify-center gap-2 transition-colors"
+            >
+              <Cpu className="w-4 h-4 shrink-0" />
+              <span>Analyze Position</span>
+            </button>
+            <button
+              type="button"
+              disabled={!validation.valid}
+              onClick={() => onPlayVsStockfish(currentFen, flipped ? 'b' : 'w')}
+              className="w-full py-2.5 px-3 rounded-xl bg-[#312e2b] hover:bg-[#3b3733] disabled:opacity-35 disabled:pointer-events-none border border-white/8 text-xs font-semibold text-[#edeae4] inline-flex items-center justify-center gap-2 transition-colors"
+            >
+              <Play className="w-3.5 h-3.5 text-[#81b64c] fill-current shrink-0" />
+              <span>Play vs Stockfish</span>
+            </button>
           </div>
         </div>
       </div>

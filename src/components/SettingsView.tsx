@@ -72,7 +72,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const a = document.createElement('a');
       const dateStr = new Date().toISOString().slice(0, 10);
       a.href = url;
-      a.download = `knightscope-backup-${dateStr}.json`;
+      a.download = `cistr-backup-${dateStr}.json`;
       a.click();
       URL.revokeObjectURL(url);
       setBackupMessage({ type: 'ok', text: 'Backup file downloaded.' });

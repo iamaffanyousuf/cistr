@@ -62,7 +62,7 @@ interface ReviewWorkspaceProps {
   settings: UserSettings;
   flipped: boolean;
   arrowDrawMode: boolean;
-  focusTabSignal: { tab: 'review' | 'engine'; nonce: number } | null;
+  focusTabSignal: { tab: 'review' | 'engine'; nonce: number; resetBranch?: boolean } | null;
   reviewProgress: ReviewProgressState;
   initialSessionState?: ReviewWorkspaceSessionState | null;
   sessionHydrationSignal?: { state: ReviewWorkspaceSessionState; nonce: number } | null;
@@ -72,6 +72,7 @@ interface ReviewWorkspaceProps {
   onOpenImport: () => void;
   onUpdateSettings: (next: UserSettings) => void;
   onCurrentFenChange: (fen: string) => void;
+  onCurrentPgnChange?: (pgn: string) => void;
   onExitPlayVsEngine: () => void;
   onResetBoard?: () => void;
   onReviewPgn?: (pgn: string, depth: AnalysisDepthPreset, preferredFlipped?: boolean) => void;
@@ -121,6 +122,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
   onOpenImport,
   onUpdateSettings,
   onCurrentFenChange,
+  onCurrentPgnChange,
   onExitPlayVsEngine,
   onResetBoard,
   onReviewPgn,
@@ -136,6 +138,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
   });
   const [autoPlay, setAutoPlay] = useState(false);
   const [copiedFen, setCopiedFen] = useState(false);
+  const [copiedPgn, setCopiedPgn] = useState(false);
 
   const [branchAnchorPly, setBranchAnchorPly] = useState<number | null>(
     () => initialSessionState?.branchAnchorPly ?? null
@@ -182,6 +185,14 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
   useEffect(() => {
     if (focusTabSignal) {
       setActiveTab(focusTabSignal.tab);
+      if (focusTabSignal.resetBranch) {
+        setAutoPlay(false);
+        setBranchAnchorPly(null);
+        setBranchMoves([]);
+        setBranchCursor(0);
+        setUserArrows([]);
+        setUserHighlights([]);
+      }
     }
   }, [focusTabSignal]);
 
@@ -371,6 +382,107 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
   useEffect(() => {
     onCurrentFenChange(baseFen);
   }, [baseFen, onCurrentFenChange]);
+
+  const currentGamePgn = useMemo(() => {
+    const today = new Date().toISOString().slice(0, 10).replace(/-/g, '.');
+    const resolveResult = (ch: Chess) => {
+      if (ch.isCheckmate()) return ch.turn() === 'w' ? '0-1' : '1-0';
+      if (ch.isDraw()) return '1/2-1/2';
+      return '*';
+    };
+
+    try {
+      if (isPlayingEngine && playVsEngineConfig) {
+        const ch = new Chess(playVsEngineConfig.startFen);
+        const humanName = settings.username.trim() || 'You';
+        const engineName = `Stockfish 19 (Lv.${settings.enginePlayStrength})`;
+        for (const mv of vsEngineMoves) {
+          const res = ch.move({
+            from: mv.from,
+            to: mv.to,
+            promotion: mv.uci.length > 4 ? mv.uci[4] : undefined,
+          });
+          if (!res) break;
+        }
+        ch.setHeader('Event', 'Play vs Stockfish');
+        ch.setHeader('Date', today);
+        ch.setHeader('White', playVsEngineConfig.humanColor === 'w' ? humanName : engineName);
+        ch.setHeader('Black', playVsEngineConfig.humanColor === 'b' ? humanName : engineName);
+        ch.setHeader('Result', resolveResult(ch));
+        return ch.pgn();
+      }
+
+      if (!isViewingCustomFen && report) {
+        if (branchAnchorPly !== null && effectiveBranchCount > 0) {
+          const ch = new Chess(report.initialFen);
+          for (const mv of report.moves.slice(0, branchAnchorPly)) {
+            const res = ch.move({
+              from: mv.from,
+              to: mv.to,
+              promotion: mv.uci.length > 4 ? mv.uci[4] : undefined,
+            });
+            if (!res) break;
+          }
+          for (const bm of branchMoves.slice(0, effectiveBranchCount)) {
+            const res = ch.move({
+              from: bm.from,
+              to: bm.to,
+              promotion: bm.uci.length > 4 ? bm.uci[4] : undefined,
+            });
+            if (!res) break;
+          }
+          ch.setHeader('Event', report.event || 'cistr Analysis');
+          ch.setHeader('Date', report.date || today);
+          ch.setHeader('White', report.white);
+          ch.setHeader('Black', report.black);
+          ch.setHeader('Result', resolveResult(ch));
+          return ch.pgn();
+        }
+        if (report.pgn?.trim()) {
+          return report.pgn.trim();
+        }
+      }
+
+      const startFen = isViewingCustomFen && customFen
+        ? customFen
+        : 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+      const ch = new Chess(startFen);
+      const activeBranch =
+        effectiveBranchCount > 0 ? branchMoves.slice(0, effectiveBranchCount) : branchMoves;
+      for (const bm of activeBranch) {
+        const res = ch.move({
+          from: bm.from,
+          to: bm.to,
+          promotion: bm.uci.length > 4 ? bm.uci[4] : undefined,
+        });
+        if (!res) break;
+      }
+      ch.setHeader('Event', 'cistr Analysis');
+      ch.setHeader('Date', today);
+      ch.setHeader('White', 'White');
+      ch.setHeader('Black', 'Black');
+      ch.setHeader('Result', resolveResult(ch));
+      return ch.pgn();
+    } catch {
+      return report?.pgn || '';
+    }
+  }, [
+    isPlayingEngine,
+    playVsEngineConfig,
+    vsEngineMoves,
+    settings.username,
+    settings.enginePlayStrength,
+    isViewingCustomFen,
+    report,
+    branchAnchorPly,
+    effectiveBranchCount,
+    branchMoves,
+    customFen,
+  ]);
+
+  useEffect(() => {
+    onCurrentPgnChange?.(currentGamePgn);
+  }, [currentGamePgn, onCurrentPgnChange]);
 
   const currentAnalyzedMove: AnalyzedMove | null = useMemo(() => {
     if (
@@ -1672,14 +1784,33 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
                     setTimeout(() => setCopiedFen(false), 1600);
                   }}
                   aria-label="Copy current position FEN"
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#262421] hover:bg-[#312e2b] border border-white/10 text-[11px] font-medium text-[#d8d3cb] hover:text-white transition-colors"
+                  className="inline-flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded-md bg-[#262421] hover:bg-[#312e2b] border border-white/10 text-[11px] font-medium text-[#d8d3cb] hover:text-white transition-colors"
                 >
                   {copiedFen ? (
-                    <Check className="w-3.5 h-3.5 text-[#81b64c]" />
+                    <Check className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#81b64c]" />
                   ) : (
-                    <Copy className="w-3.5 h-3.5" />
+                    <Copy className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                   )}
-                  <span className="hidden sm:inline">{copiedFen ? 'Copied' : 'FEN'}</span>
+                  <span>{copiedFen ? 'Copied' : 'FEN'}</span>
+                </button>
+              </Tooltip>
+              <Tooltip label={copiedPgn ? 'Copied PGN!' : 'Copy whole game (PGN)'} side="top" align="right">
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(currentGamePgn).catch(() => {});
+                    setCopiedPgn(true);
+                    setTimeout(() => setCopiedPgn(false), 1600);
+                  }}
+                  aria-label="Copy game PGN"
+                  className="inline-flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded-md bg-[#262421] hover:bg-[#312e2b] border border-white/10 text-[11px] font-medium text-[#d8d3cb] hover:text-white transition-colors"
+                >
+                  {copiedPgn ? (
+                    <Check className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#81b64c]" />
+                  ) : (
+                    <Copy className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                  )}
+                  <span>{copiedPgn ? 'Copied' : 'PGN'}</span>
                 </button>
               </Tooltip>
               <Tooltip label="Undo move" side="top" align="right">

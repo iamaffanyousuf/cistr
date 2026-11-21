@@ -112,7 +112,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose }) => {
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="About KnightScope"
+      aria-label="About cistr"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -121,7 +121,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose }) => {
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/8 shrink-0">
           <div>
-            <h2 className="text-base font-semibold text-[#f3f0ea]">About KnightScope</h2>
+            <h2 className="text-base font-semibold text-[#f3f0ea]">About cistr</h2>
             <p className="text-xs text-[#9c968e] mt-0.5">
               Free forever · 100% offline chess review &amp; analysis
             </p>

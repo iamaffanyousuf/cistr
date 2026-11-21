@@ -25,8 +25,8 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'KnightScope',
-          short_name: 'KnightScope',
+          name: 'cistr',
+          short_name: 'cistr',
           description: 'Offline Stockfish chess game review, move classification, opening explorer, and board editor.',
           theme_color: '#1e1c1a',
           background_color: '#1e1c1a',
