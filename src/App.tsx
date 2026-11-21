@@ -4,6 +4,7 @@ import {
   Bookmark,
   BookmarkCheck,
   Check,
+  Copy,
   FileUp,
   Grid3X3,
   Info,
@@ -30,34 +31,81 @@ import {
 import {
   DEFAULT_SETTINGS,
   deleteGameAnalysis,
+  loadActiveSession,
+  loadActiveSessionSync,
   loadRecentGames,
   loadSavedGames,
   loadSettings,
   recordRecentAnalysis,
+  saveActiveSession,
   saveSettings,
   toggleSaveAnalysis,
 } from './services/storage';
 import {
+  ActiveWorkspaceSession,
   AnalysisDepthPreset,
   AppView,
   GameReviewReport,
+  PlayVsEngineConfig,
+  ReviewWorkspaceSessionState,
   UserSettings,
 } from './types/chess';
 
+const DEFAULT_WORKSPACE_STATE: ReviewWorkspaceSessionState = {
+  currentPly: 0,
+  activeTab: 'review',
+  branchAnchorPly: null,
+  branchMoves: [],
+  branchCursor: 0,
+  vsEngineMoves: [],
+  vsEngineCursor: null,
+};
+
+const VALID_VIEWS: AppView[] = ['review', 'editor', 'games', 'settings'];
+
 export default function App() {
-  const [view, setView] = useState<AppView>('review');
+  const initialSyncSessionRef = useRef<ActiveWorkspaceSession | null | undefined>(undefined);
+  if (initialSyncSessionRef.current === undefined) {
+    initialSyncSessionRef.current = loadActiveSessionSync();
+  }
+  const bootSession = initialSyncSessionRef.current;
+
+  const [view, setView] = useState<AppView>(() =>
+    bootSession?.view && VALID_VIEWS.includes(bootSession.view) ? bootSession.view : 'review'
+  );
   const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
   const [recentGames, setRecentGames] = useState<GameReviewReport[]>([]);
   const [savedGames, setSavedGames] = useState<GameReviewReport[]>([]);
-  const [activeReport, setActiveReport] = useState<GameReviewReport | null>(null);
-  const [customFen, setCustomFen] = useState<string | null>(null);
-  const [playVsEngineConfig, setPlayVsEngineConfig] = useState<{
-    active: boolean;
-    humanColor: 'w' | 'b';
-    startFen: string;
-  } | null>(null);
+  const [activeReport, setActiveReport] = useState<GameReviewReport | null>(
+    () => bootSession?.activeReport ?? null
+  );
+  const [customFen, setCustomFen] = useState<string | null>(
+    () => bootSession?.customFen ?? null
+  );
+  const [playVsEngineConfig, setPlayVsEngineConfig] = useState<PlayVsEngineConfig | null>(
+    () => bootSession?.playVsEngineConfig ?? null
+  );
 
-  const [flipped, setFlipped] = useState(false);
+  const [flipped, setFlipped] = useState<boolean>(() => bootSession?.flipped ?? false);
+  const [workspaceState, setWorkspaceState] = useState<ReviewWorkspaceSessionState>(() =>
+    bootSession
+      ? {
+          currentPly: bootSession.currentPly,
+          activeTab: bootSession.activeTab || 'review',
+          branchAnchorPly: bootSession.branchAnchorPly ?? null,
+          branchMoves: Array.isArray(bootSession.branchMoves) ? bootSession.branchMoves : [],
+          branchCursor: typeof bootSession.branchCursor === 'number' ? bootSession.branchCursor : 0,
+          vsEngineMoves: Array.isArray(bootSession.vsEngineMoves) ? bootSession.vsEngineMoves : [],
+          vsEngineCursor: bootSession.vsEngineCursor ?? null,
+        }
+      : DEFAULT_WORKSPACE_STATE
+  );
+  const [sessionHydrationSignal, setSessionHydrationSignal] = useState<{
+    state: ReviewWorkspaceSessionState;
+    nonce: number;
+  } | null>(null);
+  const [sessionReady, setSessionReady] = useState(() => Boolean(bootSession));
+
   const [arrowDrawMode, setArrowDrawMode] = useState(false);
   const [currentBoardFen, setCurrentBoardFen] = useState(
     'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
@@ -70,6 +118,7 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [copiedMenuFen, setCopiedMenuFen] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [reviewProgress, setReviewProgress] = useState<ReviewProgressState>({
     active: false,
@@ -84,23 +133,98 @@ export default function App() {
   // Hydrate settings & persisted analyses on boot
   useEffect(() => {
     let mounted = true;
-    Promise.all([loadSettings(), loadRecentGames(), loadSavedGames()]).then(
-      ([loadedSettings, loadedRecent, loadedSaved]) => {
-        if (!mounted) return;
-        setSettings(loadedSettings);
-        setRecentGames(loadedRecent);
-        setSavedGames(loadedSaved);
-        if (loadedRecent.length > 0) {
-          const latest = loadedRecent[0];
-          setActiveReport(latest);
-          const uname = loadedSettings.username.trim().toLowerCase();
-          setFlipped(Boolean(uname && latest.black.toLowerCase() === uname));
+    Promise.all([
+      loadSettings(),
+      loadRecentGames(),
+      loadSavedGames(),
+      bootSession ? Promise.resolve(null) : loadActiveSession(),
+    ]).then(([loadedSettings, loadedRecent, loadedSaved, idbSession]) => {
+      if (!mounted) return;
+      setSettings(loadedSettings);
+      setRecentGames(loadedRecent);
+      setSavedGames(loadedSaved);
+
+      if (bootSession?.activeReport) {
+        const savedMatch = loadedSaved.some((g) => g.id === bootSession.activeReport?.id);
+        if (savedMatch !== bootSession.activeReport.saved) {
+          setActiveReport((prev) => (prev ? { ...prev, saved: savedMatch } : prev));
         }
+      } else if (idbSession) {
+        if (VALID_VIEWS.includes(idbSession.view)) setView(idbSession.view);
+        setActiveReport(idbSession.activeReport ?? null);
+        setCustomFen(idbSession.customFen ?? null);
+        setPlayVsEngineConfig(idbSession.playVsEngineConfig ?? null);
+        setFlipped(Boolean(idbSession.flipped));
+        const restoredState: ReviewWorkspaceSessionState = {
+          currentPly: idbSession.currentPly || 0,
+          activeTab: idbSession.activeTab || 'review',
+          branchAnchorPly: idbSession.branchAnchorPly ?? null,
+          branchMoves: Array.isArray(idbSession.branchMoves) ? idbSession.branchMoves : [],
+          branchCursor: typeof idbSession.branchCursor === 'number' ? idbSession.branchCursor : 0,
+          vsEngineMoves: Array.isArray(idbSession.vsEngineMoves) ? idbSession.vsEngineMoves : [],
+          vsEngineCursor: idbSession.vsEngineCursor ?? null,
+        };
+        setWorkspaceState(restoredState);
+        setSessionHydrationSignal({ state: restoredState, nonce: Date.now() });
+      } else if (loadedRecent.length > 0) {
+        const latest = loadedRecent[0];
+        setActiveReport(latest);
+        const uname = loadedSettings.username.trim().toLowerCase();
+        setFlipped(Boolean(uname && latest.black.toLowerCase() === uname));
       }
-    );
+
+      setSessionReady(true);
+    });
     return () => {
       mounted = false;
     };
+  }, []);
+
+  // Persist active workspace session whenever reviewed game, moves, or view state updates
+  useEffect(() => {
+    if (!sessionReady) return;
+    saveActiveSession({
+      version: 1,
+      view,
+      activeReport,
+      customFen,
+      playVsEngineConfig,
+      flipped,
+      ...workspaceState,
+      updatedAt: Date.now(),
+    });
+  }, [sessionReady, view, activeReport, customFen, playVsEngineConfig, flipped, workspaceState]);
+
+  // Keep browser / hardware Back & Forward button switching between app tabs cleanly
+  const navigateView = useCallback((nextView: AppView) => {
+    setView((prev) => {
+      if (prev === nextView) return prev;
+      try {
+        window.history.pushState({ ksView: nextView }, '');
+      } catch {
+        // Ignore history restrictions
+      }
+      return nextView;
+    });
+  }, []);
+
+  useEffect(() => {
+    try {
+      const curr = window.history.state as { ksView?: AppView } | null;
+      if (!curr?.ksView) {
+        window.history.replaceState({ ksView: view }, '');
+      }
+    } catch {
+      // Ignore history restrictions
+    }
+    const onPopState = (e: PopStateEvent) => {
+      const st = e.state as { ksView?: AppView } | null;
+      if (st?.ksView && VALID_VIEWS.includes(st.ksView)) {
+        setView(st.ksView);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
   // Close menu dropdown on outside click or Escape
@@ -141,7 +265,7 @@ export default function App() {
   }, []);
 
   const handleStartReview = useCallback(
-    async (rawText: string, depth: AnalysisDepthPreset) => {
+    async (rawText: string, depth: AnalysisDepthPreset, preferredFlipped?: boolean) => {
       setImportOpen(false);
       setMenuOpen(false);
       setReviewError(null);
@@ -156,17 +280,20 @@ export default function App() {
       }
 
       if (parsed.type === 'fen') {
-        setActiveReport(null);
         setCustomFen(parsed.initialFen);
-        setFlipped(false);
-        setView('review');
+        setFlipped(typeof preferredFlipped === 'boolean' ? preferredFlipped : false);
+        navigateView('review');
         setFocusTabSignal({ tab: 'engine', nonce: Date.now() });
         return;
       }
 
       const uname = settings.username.trim().toLowerCase();
-      setFlipped(Boolean(uname && parsed.black.toLowerCase() === uname));
-      setView('review');
+      setFlipped(
+        typeof preferredFlipped === 'boolean'
+          ? preferredFlipped
+          : Boolean(uname && parsed.black.toLowerCase() === uname)
+      );
+      navigateView('review');
       setCustomFen(null);
       abortRef.current = false;
       setReviewProgress({
@@ -201,7 +328,7 @@ export default function App() {
         setReviewProgress({ active: false, done: 0, total: 0, statusText: '' });
       }
     },
-    [settings.threads, settings.hashMb, settings.username]
+    [settings.threads, settings.hashMb, settings.username, navigateView]
   );
 
   const handleCancelReview = useCallback(() => {
@@ -235,32 +362,47 @@ export default function App() {
       setActiveReport(game);
       const uname = settings.username.trim().toLowerCase();
       setFlipped(Boolean(uname && game.black.toLowerCase() === uname));
-      setView('review');
+      navigateView('review');
       setFocusTabSignal({ tab: 'review', nonce: Date.now() });
     },
-    [settings.username]
+    [settings.username, navigateView]
   );
 
-  const handleAnalyzeFenFromEditor = useCallback((fen: string) => {
-    setPlayVsEngineConfig(null);
-    setActiveReport(null);
-    setCustomFen(fen);
-    setView('review');
-    setFocusTabSignal({ tab: 'engine', nonce: Date.now() });
-  }, []);
+  const handleAnalyzeFenFromEditor = useCallback(
+    (fen: string) => {
+      setPlayVsEngineConfig(null);
+      setCustomFen(fen);
+      navigateView('review');
+      setFocusTabSignal({ tab: 'engine', nonce: Date.now() });
+    },
+    [navigateView]
+  );
 
-  const handlePlayVsStockfish = useCallback((fen: string, humanColor: 'w' | 'b') => {
-    setCustomFen(null);
-    setFlipped(humanColor === 'b');
-    setPlayVsEngineConfig({ active: true, humanColor, startFen: fen });
-    setView('review');
-  }, []);
+  const handlePlayVsStockfish = useCallback(
+    (fen: string, humanColor: 'w' | 'b') => {
+      setCustomFen(null);
+      setFlipped(humanColor === 'b');
+      setPlayVsEngineConfig({ active: true, humanColor, startFen: fen });
+      navigateView('review');
+    },
+    [navigateView]
+  );
 
   const handleStopPlayVsEngine = useCallback(() => {
-    setActiveReport(null);
     setCustomFen(currentBoardFen);
     setPlayVsEngineConfig(null);
+    setFocusTabSignal({ tab: 'engine', nonce: Date.now() });
   }, [currentBoardFen]);
+
+  const handleClearCustomFen = useCallback(() => {
+    setCustomFen(null);
+    setFocusTabSignal({ tab: 'review', nonce: Date.now() });
+  }, []);
+
+  const handleResetFreePlay = useCallback(() => {
+    setActiveReport(null);
+    setCustomFen(null);
+  }, []);
 
   const isActiveReportSaved = Boolean(
     activeReport &&
@@ -302,7 +444,7 @@ export default function App() {
           {/* Zone 1: Single-element Brand Wordmark */}
           <button
             type="button"
-            onClick={() => setView('review')}
+            onClick={() => navigateView('review')}
             className="text-lg font-bold tracking-tight text-[#f3f0ea] whitespace-nowrap shrink-0 hover:text-[#81b64c] transition-colors"
           >
             KnightScope
@@ -316,7 +458,7 @@ export default function App() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setView(item.id)}
+                  onClick={() => navigateView(item.id)}
                   className={`py-1 text-sm font-medium transition-colors whitespace-nowrap shrink-0 border-b-2 ${
                     active
                       ? 'text-[#f3f0ea] border-[#81b64c]'
@@ -365,6 +507,26 @@ export default function App() {
                 >
                   <FileUp className="w-4 h-4 text-[#81b64c]" />
                   <span>Import PGN / FEN</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(currentBoardFen).catch(() => {});
+                    setCopiedMenuFen(true);
+                    setTimeout(() => setCopiedMenuFen(false), 1600);
+                  }}
+                  className="w-full px-4 py-2.5 text-left text-xs font-medium text-[#edeae4] hover:bg-white/6 flex items-center justify-between transition-colors"
+                >
+                  <span className="flex items-center gap-3">
+                    {copiedMenuFen ? (
+                      <Check className="w-4 h-4 text-[#81b64c]" />
+                    ) : (
+                      <Copy className="w-4 h-4 text-[#b5b0a8]" />
+                    )}
+                    {copiedMenuFen ? 'Copied Position FEN' : 'Copy Current Position'}
+                  </span>
                 </button>
 
                 <button
@@ -531,8 +693,9 @@ export default function App() {
           </div>
         )}
 
-        {view === 'review' && (
+        <div className={view === 'review' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
           <ReviewWorkspace
+            isActive={view === 'review'}
             report={activeReport}
             customFen={customFen}
             playVsEngineConfig={playVsEngineConfig}
@@ -541,22 +704,28 @@ export default function App() {
             arrowDrawMode={arrowDrawMode}
             focusTabSignal={focusTabSignal}
             reviewProgress={reviewProgress}
+            initialSessionState={workspaceState}
+            sessionHydrationSignal={sessionHydrationSignal}
+            onSessionStateChange={setWorkspaceState}
+            onClearCustomFen={handleClearCustomFen}
             onCancelReview={handleCancelReview}
             onOpenImport={() => setImportOpen(true)}
             onUpdateSettings={handleUpdateSettings}
             onCurrentFenChange={setCurrentBoardFen}
             onExitPlayVsEngine={handleStopPlayVsEngine}
+            onResetBoard={handleResetFreePlay}
+            onReviewPgn={handleStartReview}
           />
-        )}
+        </div>
 
-        {view === 'editor' && (
+        <div className={view === 'editor' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
           <BoardEditor
             themeId={settings.boardTheme}
             pieceThemeId={settings.pieceTheme}
             onAnalyzeFen={handleAnalyzeFenFromEditor}
             onPlayVsStockfish={handlePlayVsStockfish}
           />
-        )}
+        </div>
 
         {view === 'games' && (
           <div className="md:flex-1 md:min-h-0 md:overflow-y-auto no-scrollbar">
@@ -603,7 +772,7 @@ export default function App() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setView(item.id)}
+                onClick={() => navigateView(item.id)}
                 className={`flex flex-col items-center justify-center gap-0.5 transition-colors ${
                   active ? 'text-[#81b64c]' : 'text-[#9c968e] hover:text-[#edeae4]'
                 }`}

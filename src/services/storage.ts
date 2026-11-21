@@ -1,5 +1,9 @@
 import LZString from 'lz-string';
-import { GameReviewReport, UserSettings } from '../types/chess';
+import {
+  ActiveWorkspaceSession,
+  GameReviewReport,
+  UserSettings,
+} from '../types/chess';
 
 const DB_NAME = 'knightscope_offline_db';
 const DB_VERSION = 1;
@@ -8,6 +12,7 @@ const STORE_NAME = 'kv_store';
 const KEY_SETTINGS = 'settings_v1';
 const KEY_RECENT = 'recent_games_v1';
 const KEY_SAVED = 'saved_games_v1';
+const KEY_ACTIVE_SESSION = 'active_session_v1';
 
 const MAX_RECENT_ANALYSES = 5;
 
@@ -263,4 +268,45 @@ export async function restoreFromBackupCode(code: string): Promise<{
   }
   const parsed = JSON.parse(json);
   return restoreFromBackupPayload(parsed);
+}
+
+function isValidActiveSession(raw: unknown): raw is ActiveWorkspaceSession {
+  if (!raw || typeof raw !== 'object') return false;
+  const s = raw as Partial<ActiveWorkspaceSession>;
+  return s.version === 1 && typeof s.currentPly === 'number';
+}
+
+export function loadActiveSessionSync(): ActiveWorkspaceSession | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(`ks_${KEY_ACTIVE_SESSION}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return isValidActiveSession(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function loadActiveSession(): Promise<ActiveWorkspaceSession | null> {
+  const syncSession = loadActiveSessionSync();
+  const idbSession = await idbGet<ActiveWorkspaceSession>(KEY_ACTIVE_SESSION);
+  if (syncSession && idbSession && isValidActiveSession(idbSession)) {
+    return (idbSession.updatedAt || 0) > (syncSession.updatedAt || 0)
+      ? idbSession
+      : syncSession;
+  }
+  if (syncSession) return syncSession;
+  return isValidActiveSession(idbSession) ? idbSession : null;
+}
+
+export function saveActiveSession(session: ActiveWorkspaceSession): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(`ks_${KEY_ACTIVE_SESSION}`, JSON.stringify(session));
+    }
+  } catch {
+    // Ignore quota errors; IndexedDB write below still persists
+  }
+  void idbSet(KEY_ACTIVE_SESSION, session);
 }

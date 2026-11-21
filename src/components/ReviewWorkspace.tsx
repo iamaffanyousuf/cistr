@@ -1,14 +1,17 @@
 import { Chess } from 'chess.js';
 import {
+  Check,
   ChevronFirst,
   ChevronLast,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Cpu,
   FileUp,
   Pause,
   Play,
   RotateCcw,
+  Sparkles,
   Undo2,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -24,13 +27,18 @@ import {
 } from '../services/reviewAnalyzer';
 import { stockfishEngine } from '../services/stockfishEngine';
 import {
+  AnalysisDepthPreset,
   AnalyzedMove,
   BoardArrow,
+  BranchMoveEntry,
   EngineLine,
   GameReviewReport,
   MoveClassification,
+  PlayVsEngineConfig,
+  ReviewWorkspaceSessionState,
   SquareHighlight,
   UserSettings,
+  VsEngineMoveEntry,
 } from '../types/chess';
 import { playChessSound } from '../utils/sound';
 import { ChessBoard } from './ChessBoard';
@@ -47,19 +55,26 @@ export interface ReviewProgressState {
 }
 
 interface ReviewWorkspaceProps {
+  isActive?: boolean;
   report: GameReviewReport | null;
   customFen: string | null;
-  playVsEngineConfig: { active: boolean; humanColor: 'w' | 'b'; startFen: string } | null;
+  playVsEngineConfig: PlayVsEngineConfig | null;
   settings: UserSettings;
   flipped: boolean;
   arrowDrawMode: boolean;
   focusTabSignal: { tab: 'review' | 'engine'; nonce: number } | null;
   reviewProgress: ReviewProgressState;
+  initialSessionState?: ReviewWorkspaceSessionState | null;
+  sessionHydrationSignal?: { state: ReviewWorkspaceSessionState; nonce: number } | null;
+  onSessionStateChange?: (state: ReviewWorkspaceSessionState) => void;
+  onClearCustomFen?: () => void;
   onCancelReview: () => void;
   onOpenImport: () => void;
   onUpdateSettings: (next: UserSettings) => void;
   onCurrentFenChange: (fen: string) => void;
   onExitPlayVsEngine: () => void;
+  onResetBoard?: () => void;
+  onReviewPgn?: (pgn: string, depth: AnalysisDepthPreset, preferredFlipped?: boolean) => void;
 }
 
 const SUMMARY_CLASSES: MoveClassification[] = [
@@ -89,6 +104,7 @@ function computeMaterialAdvantage(fen: string): { whiteLead: number } {
 }
 
 export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
+  isActive = true,
   report,
   customFen,
   playVsEngineConfig,
@@ -97,44 +113,47 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
   arrowDrawMode,
   focusTabSignal,
   reviewProgress,
+  initialSessionState,
+  sessionHydrationSignal,
+  onSessionStateChange,
+  onClearCustomFen,
   onCancelReview,
   onOpenImport,
   onUpdateSettings,
   onCurrentFenChange,
   onExitPlayVsEngine,
+  onResetBoard,
+  onReviewPgn,
 }) => {
-  const [currentPly, setCurrentPly] = useState(0);
-  const [activeTab, setActiveTab] = useState<'review' | 'engine'>('review');
+  const [currentPly, setCurrentPly] = useState<number>(() => {
+    if (!initialSessionState) return 0;
+    const max = report ? report.moves.length : 0;
+    return Math.max(0, Math.min(max, initialSessionState.currentPly));
+  });
+  const [activeTab, setActiveTab] = useState<'review' | 'engine'>(() => {
+    if (initialSessionState?.activeTab) return initialSessionState.activeTab;
+    return customFen && !report ? 'engine' : 'review';
+  });
   const [autoPlay, setAutoPlay] = useState(false);
+  const [copiedFen, setCopiedFen] = useState(false);
 
-  // Interactive exploration variation moves branching from current game ply
-  interface BranchMoveEntry {
-    san: string;
-    uci: string;
-    from: string;
-    to: string;
-    color: 'w' | 'b';
-    ply: number;
-    moveNumber: number;
-    fenBefore: string;
-    fenAfter: string;
-    legalMovesCount: number;
-    isBook: boolean;
-    classification?: MoveClassification;
-    bestMoveSan?: string;
-    evalCpAfter?: number;
-    evalMateAfter?: number | null;
-  }
-
-  const [branchAnchorPly, setBranchAnchorPly] = useState<number | null>(null);
-  const [branchMoves, setBranchMoves] = useState<BranchMoveEntry[]>([]);
-  const [branchCursor, setBranchCursor] = useState(0);
+  const [branchAnchorPly, setBranchAnchorPly] = useState<number | null>(
+    () => initialSessionState?.branchAnchorPly ?? null
+  );
+  const [branchMoves, setBranchMoves] = useState<BranchMoveEntry[]>(
+    () => initialSessionState?.branchMoves ?? []
+  );
+  const [branchCursor, setBranchCursor] = useState<number>(
+    () => initialSessionState?.branchCursor ?? 0
+  );
 
   // Play vs Stockfish local game state
-  const [vsEngineMoves, setVsEngineMoves] = useState<
-    Array<{ san: string; uci: string; from: string; to: string; fenAfter: string }>
-  >([]);
-  const [vsEngineCursor, setVsEngineCursor] = useState<number | null>(null);
+  const [vsEngineMoves, setVsEngineMoves] = useState<VsEngineMoveEntry[]>(
+    () => initialSessionState?.vsEngineMoves ?? []
+  );
+  const [vsEngineCursor, setVsEngineCursor] = useState<number | null>(
+    () => initialSessionState?.vsEngineCursor ?? null
+  );
   const [engineThinking, setEngineThinking] = useState(false);
 
   // Live Stockfish MultiPV engine lines for current board position
@@ -152,12 +171,61 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
   const stripScrollRef = useRef<HTMLDivElement | null>(null);
   const evalCacheRef = useRef<Map<string, PositionEvalSnapshot>>(new Map());
   const activeBranchRef = useRef<BranchMoveEntry | null>(null);
+  const prevReportIdRef = useRef<string | null>(report?.id ?? null);
+  const prevCustomFenRef = useRef<string | null>(customFen);
+  const prevPlayVsKeyRef = useRef<string | null>(
+    playVsEngineConfig?.active
+      ? `${playVsEngineConfig.humanColor}:${playVsEngineConfig.startFen}`
+      : null
+  );
 
   useEffect(() => {
     if (focusTabSignal) {
       setActiveTab(focusTabSignal.tab);
     }
   }, [focusTabSignal]);
+
+  // Apply async IDB session hydration if needed
+  useEffect(() => {
+    if (!sessionHydrationSignal) return;
+    const s = sessionHydrationSignal.state;
+    prevReportIdRef.current = report?.id ?? null;
+    prevCustomFenRef.current = customFen;
+    prevPlayVsKeyRef.current = playVsEngineConfig?.active
+      ? `${playVsEngineConfig.humanColor}:${playVsEngineConfig.startFen}`
+      : null;
+
+    const max = report ? report.moves.length : 0;
+    setCurrentPly(Math.max(0, Math.min(max, s.currentPly)));
+    setActiveTab(s.activeTab);
+    setBranchAnchorPly(s.branchAnchorPly);
+    setBranchMoves(s.branchMoves);
+    setBranchCursor(s.branchCursor);
+    setVsEngineMoves(s.vsEngineMoves);
+    setVsEngineCursor(s.vsEngineCursor);
+  }, [sessionHydrationSignal]);
+
+  // Notify parent so full workspace state persists across reloads & navigation
+  useEffect(() => {
+    onSessionStateChange?.({
+      currentPly,
+      activeTab,
+      branchAnchorPly,
+      branchMoves,
+      branchCursor,
+      vsEngineMoves,
+      vsEngineCursor,
+    });
+  }, [
+    currentPly,
+    activeTab,
+    branchAnchorPly,
+    branchMoves,
+    branchCursor,
+    vsEngineMoves,
+    vsEngineCursor,
+    onSessionStateChange,
+  ]);
 
   // Seed eval cache from reviewed report moves
   useEffect(() => {
@@ -189,33 +257,62 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
     }
   }, [report]);
 
-  // Reset local navigation when report, customFen, or playVsEngineConfig changes
+  // Only reset relevant state when report ID, customFen, or Play vs Engine config genuinely changes
   useEffect(() => {
+    const nextReportId = report?.id ?? null;
+    const nextPlayVsKey = playVsEngineConfig?.active
+      ? `${playVsEngineConfig.humanColor}:${playVsEngineConfig.startFen}`
+      : null;
+
+    const reportChanged = nextReportId !== prevReportIdRef.current;
+    const customFenChanged = customFen !== prevCustomFenRef.current;
+    const playVsChanged = nextPlayVsKey !== prevPlayVsKeyRef.current;
+
+    if (!reportChanged && !customFenChanged && !playVsChanged) return;
+
+    prevReportIdRef.current = nextReportId;
+    prevCustomFenRef.current = customFen;
+    prevPlayVsKeyRef.current = nextPlayVsKey;
+
     setAutoPlay(false);
-    setBranchAnchorPly(null);
-    setBranchMoves([]);
-    setBranchCursor(0);
     setUserArrows([]);
     setUserHighlights([]);
 
-    if (playVsEngineConfig?.active) {
-      setVsEngineMoves([]);
-      setVsEngineCursor(null);
-      setActiveTab('engine');
-      return;
+    if (playVsChanged) {
+      setBranchAnchorPly(null);
+      setBranchMoves([]);
+      setBranchCursor(0);
+      if (nextPlayVsKey) {
+        setVsEngineMoves([]);
+        setVsEngineCursor(null);
+        setActiveTab('engine');
+      } else {
+        setEngineThinking(false);
+      }
     }
 
-    setEngineThinking(false);
+    if (reportChanged) {
+      setCurrentPly(0);
+      setBranchAnchorPly(null);
+      setBranchMoves([]);
+      setBranchCursor(0);
+      if (nextReportId && !customFen && !nextPlayVsKey) {
+        setActiveTab('review');
+      }
+    }
 
-    if (report) {
-      setCurrentPly(0);
-    } else if (customFen) {
-      setCurrentPly(0);
-      setActiveTab('engine');
+    if (customFenChanged) {
+      setBranchAnchorPly(null);
+      setBranchMoves([]);
+      setBranchCursor(0);
+      if (customFen) {
+        setActiveTab('engine');
+      }
     }
   }, [report?.id, customFen, playVsEngineConfig]);
 
   const isPlayingEngine = Boolean(playVsEngineConfig?.active);
+  const isViewingCustomFen = Boolean(customFen && (!report || activeTab === 'engine'));
 
   const effectiveVsCount = useMemo(() => {
     if (!isPlayingEngine) return 0;
@@ -244,6 +341,9 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
     if (branchAnchorPly !== null && effectiveBranchCount > 0) {
       return branchMoves[effectiveBranchCount - 1].fenAfter;
     }
+    if (isViewingCustomFen && customFen) {
+      return customFen;
+    }
     if (report) {
       const targetPly = branchAnchorPly !== null ? branchAnchorPly : currentPly;
       if (targetPly === 0) return report.initialFen;
@@ -262,9 +362,10 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
     branchAnchorPly,
     effectiveBranchCount,
     branchMoves,
+    isViewingCustomFen,
+    customFen,
     report,
     currentPly,
-    customFen,
   ]);
 
   useEffect(() => {
@@ -275,6 +376,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
     if (
       !report ||
       isPlayingEngine ||
+      isViewingCustomFen ||
       (branchAnchorPly !== null && effectiveBranchCount > 0)
     ) {
       return null;
@@ -282,7 +384,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
     const ply = branchAnchorPly !== null ? branchAnchorPly : currentPly;
     if (ply === 0) return null;
     return report.moves[ply - 1] || null;
-  }, [report, isPlayingEngine, branchAnchorPly, effectiveBranchCount, currentPly]);
+  }, [report, isPlayingEngine, isViewingCustomFen, branchAnchorPly, effectiveBranchCount, currentPly]);
 
   const lastMoveHighlight = useMemo(() => {
     if (isPlayingEngine && effectiveVsCount > 0) {
@@ -319,6 +421,9 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
         ? identifyOpening(sans)
         : { eco: 'Custom', name: 'Custom Position vs Stockfish', matchedPly: 0 };
     }
+    if (isViewingCustomFen) {
+      return { eco: 'FEN', name: 'Custom Position Analysis', matchedPly: 0 };
+    }
     if (report) {
       const maxPly = branchAnchorPly !== null ? branchAnchorPly : currentPly;
       const sans = report.moves.slice(0, maxPly).map((m) => m.san);
@@ -347,6 +452,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
     vsEngineMoves,
     effectiveVsCount,
     playVsEngineConfig,
+    isViewingCustomFen,
     report,
     branchAnchorPly,
     currentPly,
@@ -433,7 +539,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
 
   // Run continuous Stockfish MultiPV=3 analysis on current board position
   useEffect(() => {
-    if (reviewProgress.active || isPlayingEngine) {
+    if (!isActive || reviewProgress.active || isPlayingEngine) {
       setIsEngineEvaluating(false);
       return;
     }
@@ -546,6 +652,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
       else stockfishEngine.stop();
     };
   }, [
+    isActive,
     baseFen,
     terminalPositionStatus,
     reviewProgress.active,
@@ -640,7 +747,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
 
   // Auto-play timer for reviewing game moves
   useEffect(() => {
-    if (!autoPlay || !report || branchAnchorPly !== null) return;
+    if (!isActive || !autoPlay || !report || branchAnchorPly !== null) return;
     if (currentPly >= report.moves.length) {
       setAutoPlay(false);
       return;
@@ -664,7 +771,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
       setCurrentPly(nextPly);
     }, 850);
     return () => clearTimeout(timer);
-  }, [autoPlay, currentPly, report, branchAnchorPly, settings.soundEnabled]);
+  }, [isActive, autoPlay, currentPly, report, branchAnchorPly, settings.soundEnabled]);
 
   // Scroll active move inside its own containers only (never scroll page/window)
   useEffect(() => {
@@ -736,16 +843,10 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
       return;
     }
     if (branchAnchorPly !== null && effectiveBranchCount > 0) {
-      if (effectiveBranchCount === 1) {
-        setBranchAnchorPly(null);
-        setBranchMoves([]);
-        setBranchCursor(0);
-      } else {
-        setBranchCursor(effectiveBranchCount - 1);
-      }
+      setBranchCursor(effectiveBranchCount - 1);
       return;
     }
-    if (report) {
+    if (!isViewingCustomFen && report) {
       jumpToPly(currentPly - 1);
     }
   }, [
@@ -753,6 +854,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
     effectiveVsCount,
     branchAnchorPly,
     effectiveBranchCount,
+    isViewingCustomFen,
     report,
     jumpToPly,
     currentPly,
@@ -766,13 +868,11 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
       }
       return;
     }
-    if (branchAnchorPly !== null) {
-      if (effectiveBranchCount < branchMoves.length) {
-        setBranchCursor(effectiveBranchCount + 1);
-      }
+    if (branchAnchorPly !== null && effectiveBranchCount < branchMoves.length) {
+      setBranchCursor(effectiveBranchCount + 1);
       return;
     }
-    if (report) {
+    if (!isViewingCustomFen && report) {
       jumpToPly(currentPly + 1);
     }
   }, [
@@ -782,6 +882,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
     branchAnchorPly,
     effectiveBranchCount,
     branchMoves.length,
+    isViewingCustomFen,
     report,
     jumpToPly,
     currentPly,
@@ -811,7 +912,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
       return;
     }
 
-    if (branchAnchorPly !== null && branchMoves.length > 0) {
+    if (branchAnchorPly !== null && effectiveBranchCount > 0) {
       const nextList = branchMoves.slice(0, Math.max(0, effectiveBranchCount - 1));
       if (nextList.length === 0) {
         setBranchAnchorPly(null);
@@ -824,7 +925,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
       return;
     }
 
-    if (report && currentPly > 0) {
+    if (!isViewingCustomFen && report && currentPly > 0) {
       jumpToPly(currentPly - 1);
     }
   }, [
@@ -834,13 +935,58 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
     branchAnchorPly,
     branchMoves,
     effectiveBranchCount,
+    isViewingCustomFen,
     report,
     currentPly,
     jumpToPly,
   ]);
 
+  const handleReviewEngineGame = useCallback(() => {
+    if (!playVsEngineConfig || vsEngineMoves.length === 0 || !onReviewPgn) return;
+    stockfishEngine.stop();
+    setEngineThinking(false);
+
+    const chess = new Chess(playVsEngineConfig.startFen);
+    const humanName = settings.username.trim() || 'You';
+    const engineName = `Stockfish 19 (Lv.${settings.enginePlayStrength})`;
+    const whiteName = playVsEngineConfig.humanColor === 'w' ? humanName : engineName;
+    const blackName = playVsEngineConfig.humanColor === 'b' ? humanName : engineName;
+
+    for (const mv of vsEngineMoves) {
+      const res = chess.move({
+        from: mv.from,
+        to: mv.to,
+        promotion: mv.uci.length > 4 ? mv.uci[4] : undefined,
+      });
+      if (!res) break;
+    }
+
+    let result = '*';
+    if (chess.isCheckmate()) {
+      result = chess.turn() === 'w' ? '0-1' : '1-0';
+    } else if (chess.isDraw()) {
+      result = '1/2-1/2';
+    }
+
+    chess.setHeader('Event', 'Play vs Stockfish');
+    chess.setHeader('Date', new Date().toISOString().slice(0, 10).replace(/-/g, '.'));
+    chess.setHeader('White', whiteName);
+    chess.setHeader('Black', blackName);
+    chess.setHeader('Result', result);
+
+    onReviewPgn(chess.pgn(), settings.depthPreset, playVsEngineConfig.humanColor === 'b');
+  }, [
+    playVsEngineConfig,
+    vsEngineMoves,
+    onReviewPgn,
+    settings.username,
+    settings.enginePlayStrength,
+    settings.depthPreset,
+  ]);
+
   // Keyboard navigation
   useEffect(() => {
+    if (!isActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -860,7 +1006,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleStepPrev, handleStepNext, jumpToPly, report]);
+  }, [isActive, handleStepPrev, handleStepNext, jumpToPly, report]);
 
   // Handle interactive piece movement on the board
   const handleBoardMove = useCallback(
@@ -915,20 +1061,25 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
         }
 
         // If user played the exact next move of the main game line, advance main line cleanly
-        if (report && branchAnchorPly === null) {
+        if (!isViewingCustomFen && report && (branchAnchorPly === null || effectiveBranchCount === 0)) {
           const nextMain = report.moves[currentPly];
           if (nextMain && nextMain.uci === uci) {
+            if (branchAnchorPly !== null) {
+              setBranchAnchorPly(null);
+              setBranchMoves([]);
+              setBranchCursor(0);
+            }
             setCurrentPly(currentPly + 1);
             return true;
           }
         }
 
-        const anchorPly = branchAnchorPly === null ? currentPly : branchAnchorPly;
+        const anchorPly = isViewingCustomFen || !report ? 0 : branchAnchorPly === null ? currentPly : branchAnchorPly;
         const priorBranch = branchAnchorPly === null ? [] : branchMoves.slice(0, effectiveBranchCount);
-        const baseSans = report ? report.moves.slice(0, anchorPly).map((m) => m.san) : [];
+        const baseSans = !isViewingCustomFen && report ? report.moves.slice(0, anchorPly).map((m) => m.san) : [];
         const fullSans = [...baseSans, ...priorBranch.map((m) => m.san), mv.san];
 
-        const startsFromStandard = report
+        const startsFromStandard = !isViewingCustomFen && report
           ? report.initialFen.startsWith('rnbqkbnr/pppppppp')
           : !customFen || customFen.startsWith('rnbqkbnr/pppppppp');
         const allPriorBook = priorBranch.every((m) => m.isBook);
@@ -992,7 +1143,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
         };
 
         if (branchAnchorPly === null) {
-          setBranchAnchorPly(currentPly);
+          setBranchAnchorPly(anchorPly);
           setBranchMoves([entry]);
           setBranchCursor(1);
         } else {
@@ -1012,6 +1163,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
       effectiveVsCount,
       settings.soundEnabled,
       engineLines,
+      isViewingCustomFen,
       report,
       branchAnchorPly,
       currentPly,
@@ -1044,11 +1196,11 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
         mate: null,
       };
     }
-    if (report && report.moves.length > 0) {
+    if (!isViewingCustomFen && report && report.moves.length > 0) {
       return { cp: report.moves[0].evalCpBefore, mate: report.moves[0].evalMateBefore };
     }
     return { cp: 20, mate: null };
-  }, [engineLines, currentAnalyzedMove, terminalPositionStatus, report]);
+  }, [engineLines, currentAnalyzedMove, terminalPositionStatus, isViewingCustomFen, report]);
 
   const threatenedSquares = useMemo(
     () => (settings.showThreats ? computeThreatenedSquares(baseFen) : []),
@@ -1069,14 +1221,16 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
     return engineThinking ? 'Stockfish is thinking...' : `${ch.turn() === 'w' ? 'White' : 'Black'} to move`;
   }, [isPlayingEngine, baseFen, engineThinking]);
 
+  const activeDisplayReport = isViewingCustomFen ? null : report;
+
   const topPlayerName = flipped
-    ? report?.white ||
+    ? activeDisplayReport?.white ||
       (isPlayingEngine
         ? playVsEngineConfig?.humanColor === 'w'
           ? settings.username || 'You'
           : 'Stockfish 19'
         : 'White')
-    : report?.black ||
+    : activeDisplayReport?.black ||
       (isPlayingEngine
         ? playVsEngineConfig?.humanColor === 'b'
           ? settings.username || 'You'
@@ -1084,21 +1238,25 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
         : 'Black');
 
   const bottomPlayerName = flipped
-    ? report?.black ||
+    ? activeDisplayReport?.black ||
       (isPlayingEngine
         ? playVsEngineConfig?.humanColor === 'b'
           ? settings.username || 'You'
           : 'Stockfish 19'
         : 'Black')
-    : report?.white ||
+    : activeDisplayReport?.white ||
       (isPlayingEngine
         ? playVsEngineConfig?.humanColor === 'w'
           ? settings.username || 'You'
           : 'Stockfish 19'
         : 'White');
 
-  const topAccuracy = flipped ? report?.whiteAccuracy : report?.blackAccuracy;
-  const bottomAccuracy = flipped ? report?.blackAccuracy : report?.whiteAccuracy;
+  const topAccuracy = flipped
+    ? activeDisplayReport?.whiteAccuracy
+    : activeDisplayReport?.blackAccuracy;
+  const bottomAccuracy = flipped
+    ? activeDisplayReport?.blackAccuracy
+    : activeDisplayReport?.whiteAccuracy;
 
   const topLead = flipped ? material.whiteLead : -material.whiteLead;
   const bottomLead = flipped ? -material.whiteLead : material.whiteLead;
@@ -1127,21 +1285,21 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
 
   const canStepPrev = isPlayingEngine
     ? effectiveVsCount > 0
-    : branchAnchorPly !== null
-    ? effectiveBranchCount > 0
-    : Boolean(report && currentPly > 0);
+    : branchAnchorPly !== null && effectiveBranchCount > 0
+    ? true
+    : !isViewingCustomFen && Boolean(report && currentPly > 0);
 
   const canStepNext = isPlayingEngine
     ? effectiveVsCount < vsEngineMoves.length
-    : branchAnchorPly !== null
-    ? effectiveBranchCount < branchMoves.length
-    : Boolean(report && currentPly < report.moves.length);
+    : branchAnchorPly !== null && effectiveBranchCount < branchMoves.length
+    ? true
+    : !isViewingCustomFen && Boolean(report && currentPly < report.moves.length);
 
   const canUndo = isPlayingEngine
     ? vsEngineMoves.length > 0
-    : branchAnchorPly !== null
-    ? effectiveBranchCount > 0
-    : Boolean(report && currentPly > 0);
+    : branchAnchorPly !== null && effectiveBranchCount > 0
+    ? true
+    : !isViewingCustomFen && Boolean(report && currentPly > 0);
 
   const showPortraitSummaryBelowBoard =
     !isPlayingEngine &&
@@ -1499,12 +1657,31 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               {typeof bottomAccuracy === 'number' && (
-                <span className="text-xs font-semibold tabular-nums text-[#96bc4b]">
+                <span className="text-xs font-semibold tabular-nums text-[#96bc4b] mr-0.5">
                   {bottomAccuracy.toFixed(1)}%
                 </span>
               )}
+              <Tooltip label={copiedFen ? 'Copied FEN!' : 'Copy current position (FEN)'} side="top" align="right">
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(baseFen).catch(() => {});
+                    setCopiedFen(true);
+                    setTimeout(() => setCopiedFen(false), 1600);
+                  }}
+                  aria-label="Copy current position FEN"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#262421] hover:bg-[#312e2b] border border-white/10 text-[11px] font-medium text-[#d8d3cb] hover:text-white transition-colors"
+                >
+                  {copiedFen ? (
+                    <Check className="w-3.5 h-3.5 text-[#81b64c]" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span className="hidden sm:inline">{copiedFen ? 'Copied' : 'FEN'}</span>
+                </button>
+              </Tooltip>
               <Tooltip label="Undo move" side="top" align="right">
                 <button
                   type="button"
@@ -1586,13 +1763,13 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
                     })}
                   </>
                 )
-              ) : report && report.moves.length > 0 ? (
+              ) : !isViewingCustomFen && report && report.moves.length > 0 ? (
                 <>
                   <button
                     type="button"
                     onClick={() => jumpToPly(0)}
                     className={`px-2 py-1 text-xs font-medium bg-transparent whitespace-nowrap shrink-0 transition-colors ${
-                      branchAnchorPly === null && currentPly === 0
+                      (branchAnchorPly === null || effectiveBranchCount === 0) && currentPly === 0
                         ? 'text-white font-semibold border-b-2 border-[#81b64c]'
                         : 'text-[#8d877f] hover:text-white'
                     }`}
@@ -1601,7 +1778,8 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
                   </button>
                   {report.moves.map((mv) => {
                     const isActive =
-                      branchAnchorPly === null && currentPly === mv.ply;
+                      (branchAnchorPly === null || effectiveBranchCount === 0) &&
+                      currentPly === mv.ply;
                     const prefix =
                       mv.color === 'w' ? `${mv.moveNumber}.` : `${mv.moveNumber}...`;
                     return (
@@ -1740,7 +1918,15 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
               <div className="flex items-center p-0.5 rounded-lg bg-[#1b1917] shrink-0">
                 <button
                   type="button"
-                  onClick={() => setActiveTab('review')}
+                  onClick={() => {
+                    if (customFen && report) {
+                      setBranchAnchorPly(null);
+                      setBranchMoves([]);
+                      setBranchCursor(0);
+                      onClearCustomFen?.();
+                    }
+                    setActiveTab('review');
+                  }}
                   className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
                     activeTab === 'review'
                       ? 'bg-[#312e2b] text-white'
@@ -1825,6 +2011,29 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
                 </div>
               </div>
 
+              {vsEngineMoves.length > 0 && onReviewPgn && (
+                <div className="rounded-xl bg-[#1e1c1a] border border-white/8 p-2.5 flex items-center justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-[#edeae4] truncate">
+                      {terminalPositionStatus
+                        ? terminalPositionStatus.text
+                        : `${vsEngineMoves.length} move${vsEngineMoves.length === 1 ? '' : 's'} played`}
+                    </p>
+                    <p className="text-[11px] text-[#8d877f] truncate">
+                      Full Stockfish review ({DEPTH_PRESET_CONFIG[settings.depthPreset].label})
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleReviewEngineGame}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#81b64c] hover:bg-[#91c45c] text-xs font-semibold text-[#181614] shrink-0 transition-colors"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Review Game
+                  </button>
+                </div>
+              )}
+
               {vsEngineMoves.length === 0 ? (
                 <p className="text-xs text-[#8d877f] py-6 text-center">
                   Make a move on the board to play against Stockfish.
@@ -1865,9 +2074,9 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
             /* ENGINE LINES TAB (or custom FEN position analysis) */
             <div className="p-4 space-y-4 flex-1 min-h-0 overflow-y-auto no-scrollbar">
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs text-[#c8c3bb]">
-                  <Cpu className="w-4 h-4 text-[#81b64c]" />
-                  <span>
+                <div className="flex items-center gap-2 text-xs text-[#c8c3bb] min-w-0">
+                  <Cpu className="w-4 h-4 text-[#81b64c] shrink-0" />
+                  <span className="truncate">
                     Stockfish 19{' '}
                     {engineLines[0]?.depth
                       ? `· Depth ${engineLines[0].depth}`
@@ -1876,23 +2085,43 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
                       : ''}
                   </span>
                 </div>
-                <select
-                  aria-label="Engine analysis depth level"
-                  value={settings.depthPreset}
-                  onChange={(e) =>
-                    onUpdateSettings({
-                      ...settings,
-                      depthPreset: e.target.value as UserSettings['depthPreset'],
-                    })
-                  }
-                  className="rounded-lg bg-[#1b1917] border border-white/10 px-2.5 py-1.5 text-xs text-[#edeae4] focus:outline-none focus:border-[#81b64c]"
-                >
-                  {Object.entries(DEPTH_PRESET_CONFIG).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v.label} (D{v.interactiveDepth})
-                    </option>
-                  ))}
-                </select>
+                <div className="flex items-center gap-2 shrink-0">
+                  {!report && (branchMoves.length > 0 || Boolean(customFen)) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBranchAnchorPly(null);
+                        setBranchMoves([]);
+                        setBranchCursor(0);
+                        setUserArrows([]);
+                        setUserHighlights([]);
+                        onResetBoard?.();
+                      }}
+                      title="Reset board to starting position"
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#1b1917] hover:bg-[#2d2a27] border border-white/10 text-xs text-[#c8c3bb] hover:text-white transition-colors"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Reset
+                    </button>
+                  )}
+                  <select
+                    aria-label="Engine analysis depth level"
+                    value={settings.depthPreset}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        ...settings,
+                        depthPreset: e.target.value as UserSettings['depthPreset'],
+                      })
+                    }
+                    className="rounded-lg bg-[#1b1917] border border-white/10 px-2.5 py-1.5 text-xs text-[#edeae4] focus:outline-none focus:border-[#81b64c]"
+                  >
+                    {Object.entries(DEPTH_PRESET_CONFIG).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v.label} (D{v.interactiveDepth})
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               {/* Top 3 Engine Lines */}
@@ -1965,6 +2194,32 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
                   })
                 )}
               </div>
+
+              {report && isViewingCustomFen && (
+                <div className="rounded-xl bg-[#1e1c1a] border border-[#81b64c]/35 p-3 flex items-center justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-[#edeae4] truncate">
+                      Inspecting custom position
+                    </p>
+                    <p className="text-[11px] text-[#9c968e] truncate">
+                      {report.white} vs {report.black} is saved
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBranchAnchorPly(null);
+                      setBranchMoves([]);
+                      setBranchCursor(0);
+                      onClearCustomFen?.();
+                      setActiveTab('review');
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-[#81b64c] hover:bg-[#91c45c] text-xs font-semibold text-[#181614] shrink-0 transition-colors"
+                  >
+                    Return to Game
+                  </button>
+                </div>
+              )}
 
               {!report && (
                 <div className="rounded-xl bg-[#1e1c1a] border border-white/8 p-4 space-y-2.5">
@@ -2040,10 +2295,10 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
               {branchAnchorPly !== null && branchMoves.length > 0 && (
                 <div className="rounded-xl bg-[#1e1c1a] border border-[#81b64c]/35 p-3 flex items-center justify-between gap-2">
                   <div className="text-xs text-[#c8c3bb] truncate">
-                    Exploring:{' '}
+                    {effectiveBranchCount > 0 ? 'Exploring: ' : 'Saved line: '}
                     <span className="font-mono">
                       {branchMoves
-                        .slice(0, effectiveBranchCount)
+                        .slice(0, effectiveBranchCount > 0 ? effectiveBranchCount : branchMoves.length)
                         .map((m) => m.san)
                         .join(' ')}
                     </span>
@@ -2057,7 +2312,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
                     }}
                     className="text-xs font-semibold text-[#81b64c] shrink-0"
                   >
-                    Back to Game
+                    {effectiveBranchCount > 0 ? 'Back to Game' : 'Clear Line'}
                   </button>
                 </div>
               )}
@@ -2072,9 +2327,9 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
               {branchAnchorPly !== null && branchMoves.length > 0 && (
                 <div className="px-4 py-2 bg-[#81b64c]/12 border-b border-[#81b64c]/30 flex items-center justify-between gap-2 shrink-0">
                   <span className="text-xs text-[#d6efc0] font-mono truncate">
-                    Line:{' '}
+                    {effectiveBranchCount > 0 ? 'Line: ' : 'Saved line: '}
                     {branchMoves
-                      .slice(0, effectiveBranchCount)
+                      .slice(0, effectiveBranchCount > 0 ? effectiveBranchCount : branchMoves.length)
                       .map((m) => m.san)
                       .join(' ')}
                   </span>
@@ -2087,7 +2342,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
                     }}
                     className="text-xs font-semibold text-[#96bc4b] hover:underline shrink-0"
                   >
-                    Return to Game
+                    {effectiveBranchCount > 0 ? 'Return to Game' : 'Clear Line'}
                   </button>
                 </div>
               )}
@@ -2115,7 +2370,8 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
                         {[pair.white, pair.black].map((mv, colIdx) => {
                           if (!mv) return <div key={colIdx} />;
                           const isCurrent =
-                            branchAnchorPly === null && currentPly === mv.ply;
+                            (branchAnchorPly === null || effectiveBranchCount === 0) &&
+                            currentPly === mv.ply;
                           return (
                             <button
                               key={mv.ply}
@@ -2146,7 +2402,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={() => jumpToPly(0)}
-                  disabled={currentPly === 0 && branchAnchorPly === null}
+                  disabled={currentPly === 0 && effectiveBranchCount === 0}
                   aria-label="First move"
                   className="min-h-[42px] rounded-lg bg-[#2e2b27] hover:bg-[#3a3631] disabled:opacity-35 flex items-center justify-center text-[#edeae4] transition-colors"
                 >
@@ -2197,7 +2453,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={() => jumpToPly(report.moves.length)}
-                  disabled={branchAnchorPly !== null || currentPly >= report.moves.length}
+                  disabled={effectiveBranchCount > 0 || currentPly >= report.moves.length}
                   aria-label="Last move"
                   className="min-h-[42px] rounded-lg bg-[#2e2b27] hover:bg-[#3a3631] disabled:opacity-35 flex items-center justify-center text-[#edeae4] transition-colors"
                 >

@@ -139,3 +139,55 @@ export interface SquareHighlight {
 }
 
 export type AppView = 'review' | 'editor' | 'games' | 'settings';
+
+export interface BranchMoveEntry {
+  san: string;
+  uci: string;
+  from: string;
+  to: string;
+  color: 'w' | 'b';
+  ply: number;
+  moveNumber: number;
+  fenBefore: string;
+  fenAfter: string;
+  legalMovesCount: number;
+  isBook: boolean;
+  classification?: MoveClassification;
+  bestMoveSan?: string;
+  evalCpAfter?: number;
+  evalMateAfter?: number | null;
+}
+
+export interface VsEngineMoveEntry {
+  san: string;
+  uci: string;
+  from: string;
+  to: string;
+  fenAfter: string;
+}
+
+export interface PlayVsEngineConfig {
+  active: boolean;
+  humanColor: 'w' | 'b';
+  startFen: string;
+}
+
+export interface ReviewWorkspaceSessionState {
+  currentPly: number;
+  activeTab: 'review' | 'engine';
+  branchAnchorPly: number | null;
+  branchMoves: BranchMoveEntry[];
+  branchCursor: number;
+  vsEngineMoves: VsEngineMoveEntry[];
+  vsEngineCursor: number | null;
+}
+
+export interface ActiveWorkspaceSession extends ReviewWorkspaceSessionState {
+  version: 1;
+  view: AppView;
+  activeReport: GameReviewReport | null;
+  customFen: string | null;
+  playVsEngineConfig: PlayVsEngineConfig | null;
+  flipped: boolean;
+  updatedAt: number;
+}
