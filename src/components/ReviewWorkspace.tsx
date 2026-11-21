@@ -41,7 +41,7 @@ import {
   VsEngineMoveEntry,
 } from '../types/chess';
 import { playChessSound } from '../utils/sound';
-import { ChessBoard } from './ChessBoard';
+import { ChessBoard, PremoveMove } from './ChessBoard';
 import { EvalBar } from './EvalBar';
 import { EvalGraph } from './EvalGraph';
 import { CLASSIFICATION_META, MoveBadge } from './MoveBadge';
@@ -158,6 +158,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
     () => initialSessionState?.vsEngineCursor ?? null
   );
   const [engineThinking, setEngineThinking] = useState(false);
+  const [queuedPremove, setQueuedPremove] = useState<PremoveMove | null>(null);
 
   // Live Stockfish MultiPV engine lines for current board position
   const [engineLines, setEngineLines] = useState<EngineLine[]>([]);
@@ -917,6 +918,17 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
     settings.soundEnabled,
   ]);
 
+  // Clear premove when leaving Play vs Engine or browsing past moves
+  useEffect(() => {
+    if (
+      !isPlayingEngine ||
+      !playVsEngineConfig ||
+      (vsEngineCursor !== null && vsEngineCursor < vsEngineMoves.length)
+    ) {
+      setQueuedPremove(null);
+    }
+  }, [isPlayingEngine, playVsEngineConfig, vsEngineCursor, vsEngineMoves.length]);
+
   // Auto-play timer for reviewing game moves
   useEffect(() => {
     if (!isActive || !autoPlay || !report || branchAnchorPly !== null) return;
@@ -1069,6 +1081,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
       if (vsEngineMoves.length === 0) return;
       stockfishEngine.stop();
       setEngineThinking(false);
+      setQueuedPremove(null);
       // Undo back to human's previous turn
       setVsEngineMoves((prev) => {
         if (prev.length === 0) return prev;
@@ -1343,6 +1356,52 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
       effectiveBranchCount,
       customFen,
     ]
+  );
+
+  // Execute queued premove immediately after Stockfish completes its reply
+  useEffect(() => {
+    if (!isPlayingEngine || !playVsEngineConfig || !queuedPremove) return;
+    if (vsEngineCursor !== null && vsEngineCursor < vsEngineMoves.length) return;
+
+    try {
+      const ch = new Chess(baseFen);
+      if (ch.isGameOver()) {
+        setQueuedPremove(null);
+        return;
+      }
+      if (ch.turn() !== playVsEngineConfig.humanColor) return;
+
+      const pm = queuedPremove;
+      const timer = window.setTimeout(() => {
+        setQueuedPremove(null);
+        let promo = pm.promotion;
+        if (!promo) {
+          const needsPromo = ch
+            .moves({ square: pm.from, verbose: true })
+            .some((m) => m.to === pm.to && Boolean(m.promotion));
+          if (needsPromo) promo = 'q';
+        }
+        handleBoardMove(pm.from, pm.to, promo);
+      }, 70);
+
+      return () => window.clearTimeout(timer);
+    } catch {
+      setQueuedPremove(null);
+    }
+  }, [
+    isPlayingEngine,
+    playVsEngineConfig,
+    queuedPremove,
+    vsEngineCursor,
+    vsEngineMoves.length,
+    baseFen,
+    handleBoardMove,
+  ]);
+
+  const canSetPremove = Boolean(
+    isPlayingEngine &&
+      playVsEngineConfig &&
+      (vsEngineCursor === null || vsEngineCursor >= vsEngineMoves.length)
   );
 
   const handleChangeUserDrawings = useCallback(
@@ -1813,6 +1872,9 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
                 userHighlights={userHighlights}
                 onChangeUserDrawings={handleChangeUserDrawings}
                 onMove={handleBoardMove}
+                premoveColor={canSetPremove && playVsEngineConfig ? playVsEngineConfig.humanColor : null}
+                premove={queuedPremove}
+                onSetPremove={setQueuedPremove}
               />
             </div>
           </div>
@@ -2189,6 +2251,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      setQueuedPremove(null);
                       setVsEngineMoves([]);
                       setVsEngineCursor(null);
                     }}
@@ -2206,6 +2269,25 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
                   </button>
                 </div>
               </div>
+
+              {queuedPremove && (
+                <div className="rounded-xl bg-[#ca3431]/12 border border-[#ca3431]/35 px-3 py-2 flex items-center justify-between gap-2">
+                  <span className="text-xs text-[#f4b6b4] font-medium">
+                    Premove queued:{' '}
+                    <span className="font-mono font-semibold text-white">
+                      {queuedPremove.from} → {queuedPremove.to}
+                      {queuedPremove.promotion ? `=${queuedPremove.promotion.toUpperCase()}` : ''}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setQueuedPremove(null)}
+                    className="text-xs font-semibold text-[#f4b6b4] hover:text-white shrink-0"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
 
               {vsEngineMoves.length > 0 && onReviewPgn && (
                 <div className="rounded-xl bg-[#1e1c1a] border border-white/8 p-2.5 flex items-center justify-between gap-2.5">

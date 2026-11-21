@@ -6,6 +6,7 @@ import {
   Check,
   Copy,
   FileUp,
+  Globe,
   Grid3X3,
   Info,
   Menu,
@@ -16,10 +17,11 @@ import {
   Swords,
   Volume2,
 } from 'lucide-react';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AboutModal } from './components/AboutModal';
 import { AnalyzedGamesView } from './components/AnalyzedGamesView';
 import { BoardEditor } from './components/BoardEditor';
+import { ChessComGamesView } from './components/ChessComGamesView';
 import { ImportModal } from './components/ImportModal';
 import { ReviewProgressState, ReviewWorkspace } from './components/ReviewWorkspace';
 import { SettingsView } from './components/SettingsView';
@@ -61,7 +63,7 @@ const DEFAULT_WORKSPACE_STATE: ReviewWorkspaceSessionState = {
   vsEngineCursor: null,
 };
 
-const VALID_VIEWS: AppView[] = ['review', 'editor', 'games', 'settings'];
+const VALID_VIEWS: AppView[] = ['review', 'editor', 'chesscom', 'games', 'settings'];
 
 export default function App() {
   const initialSyncSessionRef = useRef<ActiveWorkspaceSession | null | undefined>(undefined);
@@ -469,6 +471,16 @@ export default function App() {
       (activeReport.saved || savedGames.some((g) => g.id === activeReport.id))
   );
 
+  const allAnalyzedGames = useMemo(
+    () => [...savedGames, ...recentGames],
+    [savedGames, recentGames]
+  );
+
+  const handleOpenSettingsView = useCallback(
+    () => navigateView('settings'),
+    [navigateView]
+  );
+
   const navItems: Array<{ id: AppView; label: string; mobileLabel: string; icon: React.ReactNode }> = [
     {
       id: 'review',
@@ -483,9 +495,15 @@ export default function App() {
       icon: <Grid3X3 className="w-5 h-5" />,
     },
     {
+      id: 'chesscom',
+      label: 'Chess.com',
+      mobileLabel: 'Chess.com',
+      icon: <Globe className="w-5 h-5" />,
+    },
+    {
       id: 'games',
       label: 'Saved Games',
-      mobileLabel: 'Games',
+      mobileLabel: 'Saved',
       icon: <Bookmark className="w-5 h-5" />,
     },
     {
@@ -808,6 +826,19 @@ export default function App() {
           />
         </div>
 
+        {view === 'chesscom' && (
+          <div className="md:flex-1 md:min-h-0 md:overflow-y-auto no-scrollbar">
+            <ChessComGamesView
+              defaultUsername={settings.username}
+              defaultDepth={settings.depthPreset}
+              analyzedGames={allAnalyzedGames}
+              onAnalyzeGame={handleStartReview}
+              onOpenExistingReport={handleOpenGame}
+              onOpenSettings={handleOpenSettingsView}
+            />
+          </div>
+        )}
+
         {view === 'games' && (
           <div className="md:flex-1 md:min-h-0 md:overflow-y-auto no-scrollbar">
             <AnalyzedGamesView
@@ -839,7 +870,7 @@ export default function App() {
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#1e1c1a]/95 backdrop-blur-md border-t border-white/10 pb-safe"
         aria-label="Mobile navigation"
       >
-        <div className="grid grid-cols-4 h-14">
+        <div className="grid grid-cols-5 h-14">
           {navItems.map((item) => {
             const active = view === item.id;
             return (

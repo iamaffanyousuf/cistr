@@ -218,7 +218,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             className="w-full max-w-md rounded-xl bg-[#1b1917] border border-white/10 px-3.5 py-2.5 text-sm text-[#edeae4] placeholder:text-[#6f6a63] focus:outline-none focus:border-[#81b64c]"
           />
           <p className="text-xs text-[#8d877f] mt-1.5">
-            When an imported PGN matches your username, the board automatically places your pieces at the bottom. Otherwise White starts at the bottom.
+            Used as the default username in the Chess.com section, and automatically places your pieces at the bottom when an imported PGN matches your username.
           </p>
         </div>
       </section>

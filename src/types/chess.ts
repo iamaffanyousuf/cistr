@@ -138,7 +138,7 @@ export interface SquareHighlight {
   color: ArrowColor;
 }
 
-export type AppView = 'review' | 'editor' | 'games' | 'settings';
+export type AppView = 'review' | 'editor' | 'chesscom' | 'games' | 'settings';
 
 export interface BranchMoveEntry {
   san: string;
