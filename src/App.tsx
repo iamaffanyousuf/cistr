@@ -519,13 +519,18 @@ export default function App() {
       {/* Top Bar: Brand + Nav Links + [Menu] */}
       <header className="sticky top-0 z-40 bg-[#1e1c1a]/95 backdrop-blur-md border-b border-white/8 shrink-0">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 md:h-12 flex items-center justify-between gap-4 sm:gap-8">
-          {/* Zone 1: Single-element Brand Wordmark */}
+          {/* Zone 1: Brand Icon + Wordmark */}
           <button
             type="button"
             onClick={() => navigateView('review')}
-            className="text-lg font-bold tracking-tight text-[#f3f0ea] whitespace-nowrap shrink-0 hover:text-[#81b64c] transition-colors"
+            className="inline-flex items-center gap-2 text-lg font-bold tracking-tight text-[#f3f0ea] whitespace-nowrap shrink-0 hover:text-[#81b64c] transition-colors"
           >
-            cistr
+            <img
+              src="/icon.png"
+              alt=""
+              className="w-7 h-7 rounded-lg object-cover shrink-0"
+            />
+            <span>cistr</span>
           </button>
 
           {/* Zone 2: Concise single-line nav links */}

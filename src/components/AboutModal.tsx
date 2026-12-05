@@ -120,11 +120,18 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose }) => {
       <div className="w-full max-w-xl rounded-2xl bg-[#262421] border border-white/10 shadow-2xl overflow-hidden flex flex-col max-h-[88dvh]">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/8 shrink-0">
-          <div>
-            <h2 className="text-base font-semibold text-[#f3f0ea]">About cistr</h2>
-            <p className="text-xs text-[#9c968e] mt-0.5">
-              Free forever · 100% offline chess review &amp; analysis
-            </p>
+          <div className="flex items-center gap-3">
+            <img
+              src="/icon.png"
+              alt="cistr"
+              className="w-9 h-9 rounded-xl object-cover shrink-0"
+            />
+            <div>
+              <h2 className="text-base font-semibold text-[#f3f0ea]">About cistr</h2>
+              <p className="text-xs text-[#9c968e] mt-0.5">
+                Free forever · 100% offline chess review &amp; analysis
+              </p>
+            </div>
           </div>
           <button
             type="button"
