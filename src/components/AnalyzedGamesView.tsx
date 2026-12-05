@@ -143,7 +143,7 @@ export const AnalyzedGamesView: React.FC<AnalyzedGamesViewProps> = React.memo(({
       </div>
 
       {/* Saved Analyses Section */}
-      <section className="space-y-3">
+      <section className="space-y-3" data-tour="games-library">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-[#edeae4]">
             Saved Analyses ({savedGames.length})

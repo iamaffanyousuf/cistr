@@ -397,7 +397,10 @@ export const ChessComGamesView: React.FC<ChessComGamesViewProps> = React.memo(({
       </div>
 
       {/* Search & Filter Panel */}
-      <section className="rounded-2xl bg-[#262421] border border-white/8 p-4 sm:p-5 space-y-4">
+      <section
+        data-tour="chesscom-search"
+        className="rounded-2xl bg-[#262421] border border-white/8 p-4 sm:p-5 space-y-4"
+      >
         <form onSubmit={handleSearchSubmit} className="flex flex-col sm:flex-row gap-2.5">
           <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 text-[#8d877f] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />

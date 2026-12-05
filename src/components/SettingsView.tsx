@@ -1,5 +1,6 @@
 import {
   Check,
+  Compass,
   Copy,
   Download,
   FileUp,
@@ -46,6 +47,7 @@ interface SettingsViewProps {
     savedGames: GameReviewReport[];
   }) => void;
   onOpenAbout: () => void;
+  onStartTour?: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
@@ -53,6 +55,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   onUpdateSettings,
   onDataRestored,
   onOpenAbout,
+  onStartTour,
 }) => {
   const [backupCode, setBackupCode] = useState('');
   const [restoreCodeInput, setRestoreCodeInput] = useState('');
@@ -206,6 +209,16 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             <Info className="w-3.5 h-3.5 text-[#81b64c]" />
             About
           </button>
+          {onStartTour && (
+            <button
+              type="button"
+              onClick={onStartTour}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#2c2926] hover:bg-[#383430] border border-white/10 text-xs font-medium text-[#edeae4] transition-colors"
+            >
+              <Compass className="w-3.5 h-3.5 text-[#81b64c]" />
+              Guide Tour
+            </button>
+          )}
         </div>
       </div>
 
@@ -231,7 +244,10 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       </section>
 
       {/* Board Themes & Display */}
-      <section className="rounded-2xl bg-[#262421] border border-white/8 p-5 space-y-4">
+      <section
+        data-tour="settings-themes"
+        className="rounded-2xl bg-[#262421] border border-white/8 p-5 space-y-4"
+      >
         <h2 className="text-sm font-semibold text-[#f3f0ea]">Board Themes &amp; Display</h2>
 
         <div>

@@ -1867,7 +1867,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
               </div>
             )}
 
-            <div className="flex-1 min-w-0">
+            <div className="flex-1 min-w-0" data-tour="board">
               <ChessBoard
                 fen={baseFen}
                 themeId={settings.boardTheme}
@@ -1971,7 +1971,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
           </div>
 
           {/* BELOW THE BOARD: Seamless Transparent Move Slider (Left Arrow + Clickable Move Notations + Right Arrow) */}
-          <div className="flex items-center gap-0.5 bg-transparent">
+          <div className="flex items-center gap-0.5 bg-transparent" data-tour="move-strip">
             <Tooltip label="Previous move" side="top" align="left">
               <button
                 type="button"
@@ -2169,7 +2169,10 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
         </div>
 
         {/* RIGHT COLUMN: Opening, Report, Move List, Stockfish Lines */}
-        <div className="w-full rounded-2xl bg-[#262421] border border-white/8 overflow-hidden flex flex-col md:h-full md:max-h-[calc(100dvh-70px)] xl:max-h-[min(calc(100dvh-70px),900px)] md:min-h-0">
+        <div
+          data-tour="workspace-panel"
+          className="w-full rounded-2xl bg-[#262421] border border-white/8 overflow-hidden flex flex-col md:h-full md:max-h-[calc(100dvh-70px)] xl:max-h-[min(calc(100dvh-70px),900px)] md:min-h-0"
+        >
           {/* Opening & Mode Header */}
           <div className="px-4 py-3 border-b border-white/8 flex items-center justify-between gap-3 shrink-0">
             <div className="min-w-0">

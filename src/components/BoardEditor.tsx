@@ -325,7 +325,10 @@ export const BoardEditor: React.FC<BoardEditorProps> = React.memo(({
         </div>
 
         {/* Right / Below Board: Compact Piece Palette first so it fits inside viewport */}
-        <div className="w-full rounded-2xl bg-[#262421] border border-white/8 p-3 sm:p-4 space-y-3.5 md:max-h-[calc(100dvh-118px)] md:min-h-0 md:overflow-y-auto no-scrollbar">
+        <div
+          data-tour="editor-palette"
+          className="w-full rounded-2xl bg-[#262421] border border-white/8 p-3 sm:p-4 space-y-3.5 md:max-h-[calc(100dvh-118px)] md:min-h-0 md:overflow-y-auto no-scrollbar"
+        >
           {/* Piece Palette */}
           <div className="space-y-1.5">
             <div className="grid grid-cols-7 gap-1.5">

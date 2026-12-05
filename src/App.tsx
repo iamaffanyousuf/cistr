@@ -4,6 +4,7 @@ import {
   Bookmark,
   BookmarkCheck,
   Check,
+  Compass,
   Copy,
   FileUp,
   Globe,
@@ -21,6 +22,7 @@ import {
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AboutModal } from './components/AboutModal';
 import { AnalyzedGamesView } from './components/AnalyzedGamesView';
+import { AppTour } from './components/AppTour';
 import { BoardEditor } from './components/BoardEditor';
 import { ChessComGamesView } from './components/ChessComGamesView';
 import { ImportModal } from './components/ImportModal';
@@ -67,6 +69,7 @@ const DEFAULT_WORKSPACE_STATE: ReviewWorkspaceSessionState = {
 };
 
 const VALID_VIEWS: AppView[] = ['review', 'editor', 'chesscom', 'games', 'settings'];
+const TOUR_COMPLETED_KEY = 'cistr_tour_completed_v1';
 
 export default function App() {
   const initialSyncSessionRef = useRef<ActiveWorkspaceSession | null | undefined>(undefined);
@@ -125,6 +128,7 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
   const [copiedMenuFen, setCopiedMenuFen] = useState(false);
   const [copiedMenuPgn, setCopiedMenuPgn] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
@@ -186,6 +190,15 @@ export default function App() {
       }
 
       setSessionReady(true);
+
+      // Show guided tour once for new users
+      try {
+        if (localStorage.getItem(TOUR_COMPLETED_KEY) !== '1') {
+          setTourOpen(true);
+        }
+      } catch {
+        // Ignore storage errors
+      }
     });
     return () => {
       mounted = false;
@@ -276,9 +289,9 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Close menu dropdown on outside click or Escape
+  // Close menu dropdown on outside click or Escape (disabled during guided tour so menu step stays open)
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!menuOpen || tourOpen) return;
     const onPointerDown = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
@@ -293,7 +306,7 @@ export default function App() {
       document.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [menuOpen]);
+  }, [menuOpen, tourOpen]);
 
   // Keyboard shortcut F to flip board
   useEffect(() => {
@@ -484,6 +497,31 @@ export default function App() {
     [navigateView]
   );
 
+  const handleCloseTour = useCallback(() => {
+    setTourOpen(false);
+    setMenuOpen(false);
+    navigateView('review');
+    try {
+      localStorage.setItem(TOUR_COMPLETED_KEY, '1');
+    } catch {
+      // Ignore storage errors
+    }
+  }, [navigateView]);
+
+  const handleStartTour = useCallback(() => {
+    setMenuOpen(false);
+    navigateView('review');
+    setTourOpen(true);
+  }, [navigateView]);
+
+  const handleSyncTourStep = useCallback(
+    (targetView: AppView, openMenu: boolean) => {
+      navigateView(targetView);
+      setMenuOpen(openMenu);
+    },
+    [navigateView]
+  );
+
   const navItems: Array<{
     id: AppView;
     label: string;
@@ -555,6 +593,7 @@ export default function App() {
                 <button
                   key={item.id}
                   type="button"
+                  data-tour={`nav-${item.id}`}
                   onClick={() => navigateView(item.id)}
                   aria-current={active ? 'page' : undefined}
                   className={`h-10 md:px-3.5 lg:px-4 rounded-xl text-[13px] lg:text-sm font-medium border transition-all whitespace-nowrap shrink-0 inline-flex items-center gap-2 cursor-pointer ${
@@ -581,6 +620,7 @@ export default function App() {
             <Tooltip label="Options menu" align="right" enabled={!menuOpen}>
               <button
                 type="button"
+                data-tour="menu-button"
                 onClick={() => setMenuOpen((o) => !o)}
                 aria-expanded={menuOpen}
                 aria-haspopup="menu"
@@ -599,6 +639,7 @@ export default function App() {
             {menuOpen && (
               <div
                 role="menu"
+                data-tour="menu-dropdown"
                 className="absolute right-0 top-12 w-64 rounded-2xl bg-[#262421] border border-white/12 shadow-2xl py-2 z-50"
               >
                 <button
@@ -809,6 +850,16 @@ export default function App() {
                 <button
                   type="button"
                   role="menuitem"
+                  onClick={handleStartTour}
+                  className="w-full px-4 py-2.5 text-left text-xs font-medium text-[#edeae4] hover:bg-white/6 flex items-center gap-3 transition-colors"
+                >
+                  <Compass className="w-4 h-4 text-[#81b64c]" />
+                  <span>Guide &amp; App Tour</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
                   onClick={() => {
                     setMenuOpen(false);
                     setAboutOpen(true);
@@ -909,6 +960,7 @@ export default function App() {
               settings={settings}
               onUpdateSettings={handleUpdateSettings}
               onOpenAbout={handleOpenAbout}
+              onStartTour={handleStartTour}
               onDataRestored={handleDataRestored}
             />
           </div>
@@ -927,6 +979,7 @@ export default function App() {
               <button
                 key={item.id}
                 type="button"
+                data-tour={`nav-${item.id}`}
                 onClick={() => navigateView(item.id)}
                 className={`flex flex-col items-center justify-center gap-0.5 transition-colors ${
                   active ? 'text-[#81b64c]' : 'text-[#9c968e] hover:text-[#edeae4]'
@@ -953,6 +1006,13 @@ export default function App() {
 
       {/* About Modal */}
       <AboutModal isOpen={aboutOpen} onClose={() => setAboutOpen(false)} />
+
+      {/* Interactive New-User Guide / Tour */}
+      <AppTour
+        isOpen={tourOpen}
+        onClose={handleCloseTour}
+        onSyncStep={handleSyncTourStep}
+      />
     </div>
   );
 }
