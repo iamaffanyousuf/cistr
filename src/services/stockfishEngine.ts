@@ -6,6 +6,7 @@ interface ParsedInfo {
   multipv: number;
   scoreCp: number | null;
   scoreMate: number | null;
+  isBound: boolean;
   nodes: number;
   nps: number;
   pv: string[];
@@ -19,6 +20,7 @@ function parseInfoLine(line: string): ParsedInfo | null {
   let multipv = 1;
   let scoreCp: number | null = null;
   let scoreMate: number | null = null;
+  let isBound = false;
   let nodes = 0;
   let nps = 0;
   let pv: string[] = [];
@@ -41,6 +43,8 @@ function parseInfoLine(line: string): ParsedInfo | null {
         scoreCp = null;
         i += 2;
       }
+    } else if (t === 'upperbound' || t === 'lowerbound') {
+      isBound = true;
     } else if (t === 'nodes' && tokens[i + 1]) {
       nodes = parseInt(tokens[i + 1], 10) || 0;
       i++;
@@ -54,7 +58,7 @@ function parseInfoLine(line: string): ParsedInfo | null {
   }
 
   if (pv.length === 0) return null;
-  return { depth, multipv, scoreCp, scoreMate, nodes, nps, pv };
+  return { depth, multipv, scoreCp, scoreMate, isBound, nodes, nps, pv };
 }
 
 export function pvUciToSan(fen: string, pvUci: string[], maxMoves = 8): string[] {
@@ -434,6 +438,9 @@ class StockfishEngineService {
           if (settled || myToken !== this.searchToken) return;
           const parsed = parseInfoLine(rawLine);
           if (parsed && parsed.multipv <= multiPv) {
+            if (parsed.isBound && linesMap.has(parsed.multipv)) {
+              return;
+            }
             const whiteCp = parsed.scoreCp !== null ? parsed.scoreCp * turnMultiplier : null;
             const whiteMate = parsed.scoreMate !== null ? parsed.scoreMate * turnMultiplier : null;
 

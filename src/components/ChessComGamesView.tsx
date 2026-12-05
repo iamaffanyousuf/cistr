@@ -1,5 +1,8 @@
 import {
+  BarChart3,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   ExternalLink,
   FolderOpen,
@@ -9,10 +12,14 @@ import {
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArchiveTotalCountResult,
   ChessComGame,
+  ChessComLifetimeStats,
   ChessComTimeClass,
+  countAllChessComArchiveGames,
   fetchChessComArchiveGames,
   fetchChessComArchives,
+  fetchChessComPlayerStats,
   formatArchiveMonthLabel,
   formatChessComGameDate,
   formatTimeControlLabel,
@@ -68,9 +75,20 @@ export const ChessComGamesView: React.FC<ChessComGamesViewProps> = React.memo(({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedGameId, setCopiedGameId] = useState<string | null>(null);
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_LIMIT);
+  const [lifetimeStats, setLifetimeStats] = useState<ChessComLifetimeStats | null>(null);
+  const [showLifetimePanel, setShowLifetimePanel] = useState(false);
+  const [exactArchiveTotal, setExactArchiveTotal] = useState<ArchiveTotalCountResult | null>(null);
+  const [countingArchives, setCountingArchives] = useState(false);
+  const [archiveCountProgress, setArchiveCountProgress] = useState<{
+    done: number;
+    total: number;
+    runningTotal: number;
+  } | null>(null);
+  const [archiveCountError, setArchiveCountError] = useState<string | null>(null);
 
   const userEditedInputRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
+  const countAbortRef = useRef<AbortController | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -89,6 +107,7 @@ export const ChessComGamesView: React.FC<ChessComGamesViewProps> = React.memo(({
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      countAbortRef.current?.abort();
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
@@ -128,6 +147,7 @@ export const ChessComGamesView: React.FC<ChessComGamesViewProps> = React.memo(({
       }
 
       abortRef.current?.abort();
+      countAbortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
 
@@ -137,14 +157,34 @@ export const ChessComGamesView: React.FC<ChessComGamesViewProps> = React.memo(({
       setErrorMsg(null);
       setTimeFilter('all');
       setVisibleLimit(INITIAL_VISIBLE_LIMIT);
+      setLifetimeStats(null);
+      setExactArchiveTotal(null);
+      setCountingArchives(false);
+      setArchiveCountProgress(null);
+      setArchiveCountError(null);
 
       try {
-        const list = await fetchChessComArchives(trimmed, {
-          signal: controller.signal,
-          forceRefresh,
-        });
+        const [archivesResult, statsResult] = await Promise.allSettled([
+          fetchChessComArchives(trimmed, {
+            signal: controller.signal,
+            forceRefresh,
+          }),
+          fetchChessComPlayerStats(trimmed, {
+            signal: controller.signal,
+            forceRefresh,
+          }),
+        ]);
         if (controller.signal.aborted) return;
 
+        if (archivesResult.status === 'rejected') {
+          throw archivesResult.reason;
+        }
+
+        if (statsResult.status === 'fulfilled') {
+          setLifetimeStats(statsResult.value);
+        }
+
+        const list = archivesResult.value;
         setArchives(list);
         if (list.length === 0) {
           setSelectedArchive('');
@@ -184,6 +224,7 @@ export const ChessComGamesView: React.FC<ChessComGamesViewProps> = React.memo(({
         setArchives([]);
         setSelectedArchive('');
         setGames([]);
+        setLifetimeStats(null);
         setErrorMsg(err instanceof Error ? err.message : 'Unable to reach Chess.com.');
       } finally {
         if (!controller.signal.aborted) {
@@ -234,6 +275,48 @@ export const ChessComGamesView: React.FC<ChessComGamesViewProps> = React.memo(({
       setCopiedGameId(null);
     }, 1800);
   };
+
+  const handleCountAllArchives = useCallback(async () => {
+    if (archives.length === 0) return;
+    if (countingArchives) {
+      countAbortRef.current?.abort();
+      setCountingArchives(false);
+      return;
+    }
+
+    countAbortRef.current?.abort();
+    const controller = new AbortController();
+    countAbortRef.current = controller;
+
+    setCountingArchives(true);
+    setArchiveCountError(null);
+    setArchiveCountProgress({ done: 0, total: archives.length, runningTotal: 0 });
+
+    try {
+      const res = await countAllChessComArchiveGames(archives, {
+        signal: controller.signal,
+        onProgress: (done, total, totalAll) => {
+          if (!controller.signal.aborted) {
+            setArchiveCountProgress({ done, total, runningTotal: totalAll });
+          }
+        },
+      });
+      if (!controller.signal.aborted) {
+        setExactArchiveTotal(res);
+      }
+    } catch (err) {
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        return;
+      }
+      setArchiveCountError(
+        err instanceof Error ? err.message : 'Could not count all archive months.'
+      );
+    } finally {
+      if (!controller.signal.aborted) {
+        setCountingArchives(false);
+      }
+    }
+  }, [archives, countingArchives]);
 
   const timeClassCounts = useMemo(() => {
     const counts: Record<TimeClassFilter, number> = {
@@ -434,6 +517,138 @@ export const ChessComGamesView: React.FC<ChessComGamesViewProps> = React.memo(({
             </div>
           </div>
         </div>
+
+        {/* Lifetime Games Played Summary & Expandable Breakdown */}
+        {!loadingArchives && !errorMsg && activeUsername && (lifetimeStats || archives.length > 0) && (
+          <div className="pt-3 border-t border-white/8 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#9c968e] tabular-nums">
+                <span className="inline-flex items-center gap-1.5 text-[#edeae4] font-medium">
+                  <BarChart3 className="w-3.5 h-3.5 text-[#81b64c]" />
+                  Lifetime Games Played:
+                  <span className="font-semibold text-[#f3f0ea]">
+                    {exactArchiveTotal
+                      ? exactArchiveTotal.totalGames.toLocaleString()
+                      : lifetimeStats
+                        ? lifetimeStats.totalGames.toLocaleString()
+                        : '—'}
+                  </span>
+                </span>
+                {lifetimeStats && lifetimeStats.totalGames > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      <span className="text-[#81b64c]">{lifetimeStats.totalWins.toLocaleString()}W</span>
+                      {' / '}
+                      <span className="text-[#e06c65]">{lifetimeStats.totalLosses.toLocaleString()}L</span>
+                      {' / '}
+                      <span>{lifetimeStats.totalDraws.toLocaleString()}D</span>
+                    </span>
+                  </>
+                )}
+                {archives.length > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>{archives.length} active months</span>
+                  </>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowLifetimePanel((prev) => !prev)}
+                aria-expanded={showLifetimePanel}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#1b1917] hover:bg-[#312e2b] border border-white/8 text-xs font-medium text-[#c8c3bb] hover:text-[#f3f0ea] transition-colors whitespace-nowrap shrink-0"
+              >
+                {showLifetimePanel ? 'Hide Lifetime Details' : 'Lifetime Details'}
+                {showLifetimePanel ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
+
+            {showLifetimePanel && (
+              <div className="pt-2 space-y-3">
+                {lifetimeStats && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    {(
+                      [
+                        { label: 'Rapid', stats: lifetimeStats.rapid },
+                        { label: 'Blitz', stats: lifetimeStats.blitz },
+                        { label: 'Bullet', stats: lifetimeStats.bullet },
+                        { label: 'Daily', stats: lifetimeStats.daily },
+                      ] as const
+                    ).map((mode) => (
+                      <div
+                        key={mode.label}
+                        className="rounded-xl bg-[#1b1917] border border-white/6 px-3 py-2.5 space-y-1"
+                      >
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-medium text-[#c8c3bb]">{mode.label}</span>
+                          {mode.stats.rating !== null && (
+                            <span className="font-mono tabular-nums text-[#81b64c] font-semibold">
+                              {mode.stats.rating}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-sm font-semibold text-[#f3f0ea] tabular-nums">
+                          {mode.stats.games.toLocaleString()} games
+                        </div>
+                        <div className="text-[11px] text-[#8d877f] tabular-nums">
+                          {mode.stats.win.toLocaleString()}W · {mode.stats.loss.toLocaleString()}L ·{' '}
+                          {mode.stats.draw.toLocaleString()}D
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {archives.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1 text-xs">
+                    <div className="text-[#9c968e] tabular-nums">
+                      {exactArchiveTotal ? (
+                        <span>
+                          Exact archive scan:{' '}
+                          <span className="text-[#f3f0ea] font-semibold">
+                            {exactArchiveTotal.totalGames.toLocaleString()} total games
+                          </span>{' '}
+                          ({exactArchiveTotal.standardGames.toLocaleString()} standard chess with PGN across{' '}
+                          {exactArchiveTotal.monthsCount} months)
+                        </span>
+                      ) : countingArchives && archiveCountProgress ? (
+                        <span>
+                          Scanning monthly archives ({archiveCountProgress.done}/{archiveCountProgress.total} months ·{' '}
+                          {archiveCountProgress.runningTotal.toLocaleString()} games found)...
+                        </span>
+                      ) : (
+                        <span>
+                          Profile stats include rated games. Scan all {archives.length} archive months to count unrated and variant games too.
+                        </span>
+                      )}
+                      {archiveCountError && (
+                        <span className="block text-red-300 mt-1">{archiveCountError}</span>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleCountAllArchives()}
+                      className="px-3 py-1.5 rounded-lg bg-[#312e2b] hover:bg-[#3d3934] border border-white/10 text-xs font-medium text-[#edeae4] transition-colors whitespace-nowrap shrink-0"
+                    >
+                      {countingArchives
+                        ? 'Stop Scan'
+                        : exactArchiveTotal
+                          ? 'Rescan Archives'
+                          : 'Count All Archived Games'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Error State */}

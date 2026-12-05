@@ -107,20 +107,14 @@ export function linesToEvalSnapshot(lines: EngineLine[]): PositionEvalSnapshot |
   };
 }
 
-function getMaterialBalance(fen: string): { w: number; b: number } {
-  const boardPart = fen.split(' ')[0] || '';
-  const values: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9 };
-  let w = 0;
-  let b = 0;
-  for (const ch of boardPart) {
-    const lower = ch.toLowerCase();
-    const val = values[lower];
-    if (!val) continue;
-    if (ch === lower) b += val;
-    else w += val;
-  }
-  return { w, b };
-}
+const PIECE_VALUES: Record<string, number> = {
+  p: 1,
+  n: 3,
+  b: 3,
+  r: 5,
+  q: 9,
+  k: 100,
+};
 
 function uciToSanSingle(fen: string, uci: string): string {
   if (!uci || uci.length < 4) return '';
@@ -135,6 +129,165 @@ function uciToSanSingle(fen: string, uci: string): string {
   } catch {
     return uci;
   }
+}
+
+/**
+ * Exact Static Exchange Evaluation (SEE) on `targetSq` using legal moves in `chessState`.
+ * Returns the net material gain (in pawn units) for the side currently to move in `chessState`
+ * if they initiate optimal captures on `targetSq` (0 if capturing loses or breaks even).
+ */
+function computeSquareSeeGain(chessState: Chess, targetSq: Square): number {
+  const targetPiece = chessState.get(targetSq);
+  if (!targetPiece) return 0;
+
+  const sim = new Chess(chessState.fen());
+  const gains: number[] = [];
+
+  for (let ply = 0; ply < 10; ply++) {
+    const currentVictim = sim.get(targetSq);
+    if (!currentVictim) break;
+
+    const legalCaptures = sim
+      .moves({ verbose: true })
+      .filter((m) => m.to === targetSq && (m.flags.includes('c') || m.flags.includes('e')));
+
+    if (legalCaptures.length === 0) break;
+
+    // Pick cheapest attacker (prefer non-promotion / lowest piece value)
+    legalCaptures.sort(
+      (a, b) => (PIECE_VALUES[a.piece] ?? 99) - (PIECE_VALUES[b.piece] ?? 99)
+    );
+    const cheapest = legalCaptures[0];
+    const promoBonus = cheapest.promotion
+      ? (PIECE_VALUES[cheapest.promotion] ?? 9) - PIECE_VALUES.p
+      : 0;
+    gains.push((PIECE_VALUES[currentVictim.type] ?? 0) + promoBonus);
+
+    try {
+      const played = sim.move({
+        from: cheapest.from,
+        to: cheapest.to,
+        promotion: cheapest.promotion || undefined,
+      });
+      if (!played) break;
+    } catch {
+      break;
+    }
+  }
+
+  if (gains.length === 0) return 0;
+
+  // Negamax backward pass so either side declines unfavorable captures
+  for (let i = gains.length - 1; i >= 1; i--) {
+    gains[i - 1] = Math.max(0, gains[i - 1] - gains[i]);
+  }
+  return Math.max(0, gains[0]);
+}
+
+function isTruePieceSacrifice(params: {
+  fenBefore: string;
+  fenAfter: string;
+  chessAfter: Chess;
+  to: string;
+  uci: string;
+  color: 'w' | 'b';
+  ply: number;
+  isCheckmateAfter: boolean;
+  isBestEngineMove: boolean;
+  winBefore: number;
+  winAfter: number;
+  effectiveLoss: number;
+  secondDiffCp: number;
+  hasSecondLine: boolean;
+}): boolean {
+  const {
+    fenBefore,
+    chessAfter,
+    to,
+    uci,
+    color,
+    ply,
+    isCheckmateAfter,
+    isBestEngineMove,
+    winBefore,
+    winAfter,
+    effectiveLoss,
+    secondDiffCp,
+    hasSecondLine,
+  } = params;
+
+  // Chess.com Brilliant rules:
+  // - Never on checkmate-in-1, forced/book moves, or early opening moves
+  // - Never when already completely winning regardless (winBefore > 84%)
+  // - Never when the move loses significant advantage or misses a clearly better line
+  if (isCheckmateAfter || ply < 8) return false;
+  if (winBefore > 84 || winAfter < 48) return false;
+  if (effectiveLoss > 1.0) return false;
+  if (!isBestEngineMove && effectiveLoss > 0.35) return false;
+
+  const fromSq = uci.slice(0, 2) as Square;
+  const toSq = to as Square;
+
+  let movedPieceType: string | undefined;
+  let capturedValue = 0;
+  try {
+    const chessBefore = new Chess(fenBefore);
+    const movingPiece = chessBefore.get(fromSq);
+    if (!movingPiece) return false;
+    movedPieceType = movingPiece.type;
+
+    const targetBefore = chessBefore.get(toSq);
+    if (targetBefore && targetBefore.color !== color) {
+      capturedValue = PIECE_VALUES[targetBefore.type] ?? 0;
+    } else if (movedPieceType === 'p' && fromSq[0] !== toSq[0]) {
+      // En passant
+      capturedValue = 1;
+    }
+  } catch {
+    return false;
+  }
+
+  // Pawn pushes / pawn captures are never Brilliant on Chess.com
+  // (unless promoting to a piece that immediately sacrifices, handled only for non-pawn pieces here)
+  if (movedPieceType === 'p') return false;
+
+  // 1. Direct piece sacrifice on destination square `to` (e.g. Bxh7+, Nxf7, Rxf6, Nd5!)
+  if (movedPieceType !== 'k') {
+    if (hasSecondLine && secondDiffCp < 35) return false;
+    const seeLossOnDest = computeSquareSeeGain(chessAfter, toSq);
+    const netSacrifice = seeLossOnDest - capturedValue;
+    if (netSacrifice >= 2) {
+      return true;
+    }
+  }
+
+  // 2. Indirect / counter-attack sacrifice: leaving another non-pawn piece (N/B/R/Q)
+  // hanging at a real net loss while playing a much stronger tactical move (+0.60+ over 2nd best)
+  if (hasSecondLine && secondDiffCp < 60) return false;
+  if (winAfter < 50) return false;
+
+  const board = chessAfter.board();
+  const oppColor = color === 'w' ? 'b' : 'w';
+  for (let r = 0; r < 8; r++) {
+    for (let f = 0; f < 8; f++) {
+      const sqPiece = board[r][f];
+      if (
+        sqPiece &&
+        sqPiece.color === color &&
+        sqPiece.type !== 'p' &&
+        sqPiece.type !== 'k' &&
+        sqPiece.square !== toSq
+      ) {
+        if (!chessAfter.isAttacked(sqPiece.square, oppColor)) continue;
+        const seeLoss = computeSquareSeeGain(chessAfter, sqPiece.square);
+        if (seeLoss - capturedValue >= 2) {
+          return true;
+        }
+      }
+    }
+  }
+
+  return false;
 }
 
 export function computeEffectiveWinLoss(
@@ -165,9 +318,9 @@ export function computeEffectiveWinLoss(
   const moverMateAfter =
     after.mate !== null ? (moverIsWhite ? after.mate : -after.mate) : null;
 
-  // Still delivering forced mate -> no real loss
+  // Still delivering forced mate -> no win-probability loss (Chess.com calls longer mates Best/Excellent)
   if (moverMateAfter !== null && moverMateAfter > 0) {
-    return { winBefore, winAfter, winLoss, effectiveLoss: 0 };
+    return { winBefore, winAfter, winLoss: 0, effectiveLoss: 0 };
   }
 
   // Already facing forced mate before AND after: don't punish natural countdown
@@ -178,37 +331,23 @@ export function computeEffectiveWinLoss(
     moverMateAfter < 0
   ) {
     const shortened = Math.abs(moverMateBefore) - Math.abs(moverMateAfter);
-    const effectiveLoss = shortened >= 3 ? Math.min(18, shortened * 3.5) : 0;
+    const effectiveLoss = shortened >= 4 ? Math.min(12, shortened * 2.5) : 0;
     return { winBefore, winAfter, winLoss, effectiveLoss };
   }
 
-  const moverBeforeCp = moverIsWhite ? before.cp : -before.cp;
-  const moverAfterCp =
-    moverMateAfter !== null && moverMateAfter < 0
-      ? -1800
-      : moverIsWhite
-      ? after.cp
-      : -after.cp;
-
-  // When still winning comfortably (+5.0 or more), trust winLoss so simplification isn't penalized
-  if (moverAfterCp >= 500 && moverMateAfter === null) {
-    return { winBefore, winAfter, winLoss, effectiveLoss: winLoss };
-  }
-
-  // Prevent win% saturation from masking big material drops (e.g. hanging a rook/queen at -6)
-  const cpLoss = Math.max(0, moverBeforeCp - moverAfterCp);
-  const cpFloor = Math.min(45, cpLoss * 0.045);
+  // Chess.com expected-points / win-percentage loss directly drives both classification and accuracy
   return {
     winBefore,
     winAfter,
     winLoss,
-    effectiveLoss: Math.max(winLoss, cpFloor),
+    effectiveLoss: winLoss,
   };
 }
 
 function computeMoveAccuracy(effectiveLoss: number, isBestEngineMove: boolean): number {
-  if (isBestEngineMove || effectiveLoss <= 0.4) return 100;
-  const raw = 102 * Math.exp(-0.064 * effectiveLoss) - 2;
+  if (isBestEngineMove || effectiveLoss <= 0.2) return 100;
+  // Standard Chess.com / Lichess calibrated win-loss -> move accuracy curve
+  const raw = 103.1668 * Math.exp(-0.04354 * effectiveLoss) - 3.1669;
   return Math.max(0, Math.min(100, raw));
 }
 
@@ -223,7 +362,7 @@ function calcPlayerAccuracy(samples: AccuracySample[]): number {
   const accs = samples.map((s) => computeMoveAccuracy(s.effectiveLoss, s.isBest));
   const n = accs.length;
 
-  // Volatility-weighted mean: moves where the game outcome fluctuates matter more than dead positions
+  // Volatility-weighted mean: sharp tactical phases count more than quiet opening/endgame moves
   const winSize = Math.max(2, Math.min(8, Math.floor(n / 2)));
   const weights = accs.map((_, i) => {
     const start = Math.max(0, i - Math.floor(winSize / 2));
@@ -237,10 +376,10 @@ function calcPlayerAccuracy(samples: AccuracySample[]): number {
   const wSum = weights.reduce((a, b) => a + b, 0);
   const weightedMean = accs.reduce((a, x, i) => a + x * weights[i], 0) / wSum;
 
-  // Floored harmonic mean ensures serious blunders are not washed out by routine moves
+  // Floored harmonic mean ensures blunders still impact total accuracy meaningfully
   const harmonicMean = n / accs.reduce((a, x) => a + 1 / Math.max(10, x), 0);
 
-  const combined = weightedMean * 0.45 + harmonicMean * 0.55;
+  const combined = weightedMean * 0.5 + harmonicMean * 0.5;
   return Math.round(Math.max(0, Math.min(100, combined)) * 10) / 10;
 }
 
@@ -290,46 +429,68 @@ export function classifyPlayedMove(params: {
   const chessAfter = new Chess(fenAfter);
   const isCheckmateAfter = chessAfter.isCheckmate();
 
-  const { winAfter, winLoss, effectiveLoss } = computeEffectiveWinLoss(
+  const { winBefore, winAfter, effectiveLoss } = computeEffectiveWinLoss(
     before,
     after,
     moverIsWhite,
     isCheckmateAfter
   );
 
-  const matBefore = getMaterialBalance(fenBefore);
-  const matAfter = getMaterialBalance(fenAfter);
-  const moverMatDelta = moverIsWhite ? matAfter.w - matBefore.w : matAfter.b - matBefore.b;
-  const opponentMatDelta = moverIsWhite ? matAfter.b - matBefore.b : matAfter.w - matBefore.w;
-
-  const destAttacked = chessAfter.isAttacked(to as Square, moverIsWhite ? 'b' : 'w');
-  const isSacrifice =
-    (moverMatDelta < opponentMatDelta || (destAttacked && !san.includes('x'))) &&
-    ply >= 8 &&
-    winAfter >= 48 &&
-    winLoss <= 2.2;
-
-  const secondDiff =
+  const hasSecondLine = before.secondLineCp !== null;
+  const secondDiffCp =
     before.secondLineCp !== null
       ? moverIsWhite
         ? before.cp - before.secondLineCp
         : before.secondLineCp - before.cp
       : 0;
 
+  // Win% difference between 1st and 2nd best engine move (for Great Move detection)
+  let secondWinDiff = 0;
+  if (before.secondLineCp !== null) {
+    const winSecond = moverIsWhite
+      ? evalToWinPercent(before.secondLineCp, null)
+      : 100 - evalToWinPercent(before.secondLineCp, null);
+    secondWinDiff = Math.max(0, winBefore - winSecond);
+  }
+
+  const isBrilliant = isTruePieceSacrifice({
+    fenBefore,
+    fenAfter,
+    chessAfter,
+    to,
+    uci,
+    color,
+    ply,
+    isCheckmateAfter,
+    isBestEngineMove,
+    winBefore,
+    winAfter,
+    effectiveLoss,
+    secondDiffCp,
+    hasSecondLine,
+  });
+
+  // Chess.com Expected-Points / Win% Classification Thresholds
   let classification: MoveClassification;
-  if (isSacrifice && (isBestEngineMove || isCheckmateAfter || effectiveLoss <= 1.2)) {
+  if (isBrilliant) {
     classification = 'brilliant';
-  } else if ((isBestEngineMove || isCheckmateAfter) && secondDiff >= 150 && winAfter >= 45) {
+  } else if (
+    (isBestEngineMove || isCheckmateAfter) &&
+    hasSecondLine &&
+    secondWinDiff >= 12 &&
+    winBefore < 90 &&
+    winAfter >= 45
+  ) {
     classification = 'great';
-  } else if (isBestEngineMove || isCheckmateAfter || effectiveLoss <= 0.6) {
+  } else if (isBestEngineMove || isCheckmateAfter || effectiveLoss <= 0.25) {
     classification = 'best';
-  } else if (effectiveLoss <= 2.5) {
+  } else if (effectiveLoss <= 2.0) {
     classification = 'excellent';
-  } else if (effectiveLoss <= 6.0) {
+  } else if (effectiveLoss <= 5.0) {
     classification = 'good';
-  } else if (effectiveLoss <= 12.0) {
+  } else if (effectiveLoss <= 10.0) {
     classification = 'inaccuracy';
-  } else if (effectiveLoss <= 22.0) {
+  } else if (effectiveLoss <= 20.0) {
     classification = 'mistake';
   } else {
     classification = 'blunder';
@@ -478,35 +639,43 @@ export async function runAutomatedGameReview(
     };
   };
 
-  // Evaluate every position (starting position + after each move) with MultiPV=2
-  const evals: Array<{
+  type EvalEntry = {
     cp: number;
     mate: number | null;
     bestMoveUci: string;
     secondLineCp: number | null;
     isCheckmate: boolean;
-  }> = [];
+  };
+
+  // Evaluate from the final position backwards to the start so Stockfish's transposition table
+  // already holds child (fenAfter) evaluations when evaluating parent (fenBefore) positions.
+  const evals: EvalEntry[] = new Array(totalPositions);
 
   onProgress(0, totalPositions, 'Initializing Stockfish engine...');
   await stockfishEngine.init(settings);
 
-  // Evaluate initial position
-  evals.push(await evaluatePosition(parsed.initialFen));
+  let evaluatedCount = 0;
+  for (let i = parsed.moves.length - 1; i >= 0; i--) {
+    if (shouldAbort()) {
+      throw new Error('Analysis cancelled.');
+    }
+    const mv = parsed.moves[i];
+    evals[i + 1] = await evaluatePosition(mv.fenAfter);
+    evaluatedCount++;
+    onProgress(
+      evaluatedCount,
+      totalPositions,
+      `Analyzing move ${mv.moveNumber}${mv.color === 'w' ? '.' : '...'} ${mv.san}`
+    );
+  }
 
   if (shouldAbort()) {
     throw new Error('Analysis cancelled.');
   }
 
-  onProgress(1, totalPositions, 'Evaluating opening moves...');
-
-  for (let i = 0; i < parsed.moves.length; i++) {
-    if (shouldAbort()) {
-      throw new Error('Analysis cancelled.');
-    }
-    const mv = parsed.moves[i];
-    evals.push(await evaluatePosition(mv.fenAfter));
-    onProgress(i + 2, totalPositions, `Analyzing move ${mv.moveNumber}${mv.color === 'w' ? '.' : '...'} ${mv.san}`);
-  }
+  evals[0] = await evaluatePosition(parsed.initialFen);
+  evaluatedCount++;
+  onProgress(evaluatedCount, totalPositions, 'Finalizing accuracy & classifications...');
 
   const sanSequence: string[] = [];
   const analyzedMoves: AnalyzedMove[] = [];
@@ -514,8 +683,6 @@ export async function runAutomatedGameReview(
   const blackCounts = createEmptyCounts();
   const whiteSamples: AccuracySample[] = [];
   const blackSamples: AccuracySample[] = [];
-  const whiteAllSamples: AccuracySample[] = [];
-  const blackAllSamples: AccuracySample[] = [];
 
   const isStandardStart =
     parsed.initialFen.startsWith('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR');
@@ -575,6 +742,7 @@ export async function runAutomatedGameReview(
       after,
     });
 
+    // Include book moves as 100% accurate moves (matching Chess.com accuracy aggregation)
     const sample: AccuracySample = {
       winBefore,
       effectiveLoss: isBook || mv.legalMovesCount === 1 ? 0 : effectiveLoss,
@@ -586,12 +754,10 @@ export async function runAutomatedGameReview(
     };
 
     if (moverIsWhite) {
-      whiteAllSamples.push(sample);
-      if (!isBook && mv.legalMovesCount > 1) whiteSamples.push(sample);
+      whiteSamples.push(sample);
       whiteCounts[classification]++;
     } else {
-      blackAllSamples.push(sample);
-      if (!isBook && mv.legalMovesCount > 1) blackSamples.push(sample);
+      blackSamples.push(sample);
       blackCounts[classification]++;
     }
 
@@ -622,12 +788,8 @@ export async function runAutomatedGameReview(
   const now = Date.now();
   const title = `${parsed.white} vs ${parsed.black}`;
 
-  const whiteAccuracy = calcPlayerAccuracy(
-    whiteSamples.length > 0 ? whiteSamples : whiteAllSamples
-  );
-  const blackAccuracy = calcPlayerAccuracy(
-    blackSamples.length > 0 ? blackSamples : blackAllSamples
-  );
+  const whiteAccuracy = calcPlayerAccuracy(whiteSamples);
+  const blackAccuracy = calcPlayerAccuracy(blackSamples);
 
   return {
     id: `game_${now}_${Math.random().toString(36).slice(2, 7)}`,

@@ -24,6 +24,32 @@ export interface ChessComGame {
   };
 }
 
+export interface ChessComModeStats {
+  games: number;
+  win: number;
+  loss: number;
+  draw: number;
+  rating: number | null;
+}
+
+export interface ChessComLifetimeStats {
+  totalGames: number;
+  totalWins: number;
+  totalLosses: number;
+  totalDraws: number;
+  rapid: ChessComModeStats;
+  blitz: ChessComModeStats;
+  bullet: ChessComModeStats;
+  daily: ChessComModeStats;
+  chess960: ChessComModeStats;
+}
+
+export interface ArchiveTotalCountResult {
+  totalGames: number;
+  standardGames: number;
+  monthsCount: number;
+}
+
 interface RawChessComSide {
   username?: string;
   rating?: number;
@@ -49,9 +75,13 @@ interface RawChessComGame {
 
 const ARCHIVES_CACHE_MAX = 25;
 const GAMES_CACHE_MAX = 25;
+const STATS_CACHE_MAX = 25;
+const ARCHIVE_COUNT_CACHE_MAX = 300;
 
 const archivesCache = new Map<string, string[]>();
 const monthlyGamesCache = new Map<string, ChessComGame[]>();
+const statsCache = new Map<string, ChessComLifetimeStats>();
+const archiveCountCache = new Map<string, { total: number; standard: number }>();
 
 function setBoundedCache<K, V>(cache: Map<K, V>, key: K, value: V, max: number): void {
   if (cache.has(key)) {
@@ -297,5 +327,147 @@ export async function fetchChessComArchiveGames(
 
   parsed.sort((a, b) => b.endTime - a.endTime);
   setBoundedCache(monthlyGamesCache, archiveUrl, parsed, GAMES_CACHE_MAX);
+  setBoundedCache(
+    archiveCountCache,
+    archiveUrl,
+    { total: rawGames.length, standard: parsed.length },
+    ARCHIVE_COUNT_CACHE_MAX
+  );
   return parsed;
 }
+
+interface RawChessComModeStats {
+  last?: { rating?: number };
+  record?: { win?: number; loss?: number; draw?: number };
+}
+
+interface RawChessComPlayerStats {
+  chess_rapid?: RawChessComModeStats;
+  chess_blitz?: RawChessComModeStats;
+  chess_bullet?: RawChessComModeStats;
+  chess_daily?: RawChessComModeStats;
+  chess960_daily?: RawChessComModeStats;
+}
+
+function parseModeStats(raw?: RawChessComModeStats): ChessComModeStats {
+  const win = typeof raw?.record?.win === 'number' ? Math.max(0, raw.record.win) : 0;
+  const loss = typeof raw?.record?.loss === 'number' ? Math.max(0, raw.record.loss) : 0;
+  const draw = typeof raw?.record?.draw === 'number' ? Math.max(0, raw.record.draw) : 0;
+  const rating = typeof raw?.last?.rating === 'number' ? raw.last.rating : null;
+  return {
+    games: win + loss + draw,
+    win,
+    loss,
+    draw,
+    rating,
+  };
+}
+
+export async function fetchChessComPlayerStats(
+  username: string,
+  options?: { signal?: AbortSignal; forceRefresh?: boolean }
+): Promise<ChessComLifetimeStats> {
+  const normalized = normalizeChessComUsername(username);
+  if (!normalized) {
+    throw new Error('Please enter a Chess.com username.');
+  }
+
+  if (!options?.forceRefresh) {
+    const cached = statsCache.get(normalized);
+    if (cached) return cached;
+  }
+
+  const url = `https://api.chess.com/pub/player/${encodeURIComponent(normalized)}/stats`;
+  const data = await fetchChessComJson<RawChessComPlayerStats>(url, options?.signal);
+
+  const rapid = parseModeStats(data.chess_rapid);
+  const blitz = parseModeStats(data.chess_blitz);
+  const bullet = parseModeStats(data.chess_bullet);
+  const daily = parseModeStats(data.chess_daily);
+  const chess960 = parseModeStats(data.chess960_daily);
+
+  const modes = [rapid, blitz, bullet, daily, chess960];
+  const stats: ChessComLifetimeStats = {
+    totalGames: modes.reduce((acc, m) => acc + m.games, 0),
+    totalWins: modes.reduce((acc, m) => acc + m.win, 0),
+    totalLosses: modes.reduce((acc, m) => acc + m.loss, 0),
+    totalDraws: modes.reduce((acc, m) => acc + m.draw, 0),
+    rapid,
+    blitz,
+    bullet,
+    daily,
+    chess960,
+  };
+
+  setBoundedCache(statsCache, normalized, stats, STATS_CACHE_MAX);
+  return stats;
+}
+
+export async function countAllChessComArchiveGames(
+  archiveUrls: string[],
+  options?: {
+    signal?: AbortSignal;
+    forceRefresh?: boolean;
+    onProgress?: (doneMonths: number, totalMonths: number, totalAll: number, totalStandard: number) => void;
+  }
+): Promise<ArchiveTotalCountResult> {
+  const totalMonths = archiveUrls.length;
+  if (totalMonths === 0) {
+    return { totalGames: 0, standardGames: 0, monthsCount: 0 };
+  }
+
+  let totalGames = 0;
+  let standardGames = 0;
+  let doneMonths = 0;
+  const BATCH_SIZE = 3;
+
+  for (let i = 0; i < totalMonths; i += BATCH_SIZE) {
+    if (options?.signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+
+    const batch = archiveUrls.slice(i, i + BATCH_SIZE);
+    let fetchedAnyFromNetwork = false;
+
+    const results = await Promise.all(
+      batch.map(async (url) => {
+        if (!options?.forceRefresh) {
+          const cachedCount = archiveCountCache.get(url);
+          if (cachedCount) return cachedCount;
+        }
+        fetchedAnyFromNetwork = true;
+        const data = await fetchChessComJson<{ games?: RawChessComGame[] }>(url, options?.signal);
+        const rawGames = Array.isArray(data.games) ? data.games : [];
+        let standard = 0;
+        for (let j = 0; j < rawGames.length; j++) {
+          const g = rawGames[j];
+          if ((!g.rules || g.rules === 'chess') && typeof g.pgn === 'string' && g.pgn.trim()) {
+            standard++;
+          }
+        }
+        const entry = { total: rawGames.length, standard };
+        setBoundedCache(archiveCountCache, url, entry, ARCHIVE_COUNT_CACHE_MAX);
+        return entry;
+      })
+    );
+
+    for (const r of results) {
+      totalGames += r.total;
+      standardGames += r.standard;
+      doneMonths++;
+    }
+
+    options?.onProgress?.(doneMonths, totalMonths, totalGames, standardGames);
+
+    if (fetchedAnyFromNetwork && i + BATCH_SIZE < totalMonths) {
+      await new Promise((resolve) => setTimeout(resolve, 90));
+    }
+  }
+
+  return {
+    totalGames,
+    standardGames,
+    monthsCount: totalMonths,
+  };
+}
+
