@@ -4,5 +4,18 @@ dist/
 coverage/
 .DS_Store
 *.log
-.env*
 !.env.example
+
+# Android local/build files
+android/.gradle/
+android/local.properties
+android/**/build/
+
+# Signing credentials
+*.jks
+*.keystore
+signing.properties
+
+# Environment files
+.env
+.env.*
