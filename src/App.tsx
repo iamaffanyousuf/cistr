@@ -10,6 +10,7 @@ import {
   Grid3X3,
   Info,
   Menu,
+  Music,
   PenTool,
   SearchCheck,
   Settings,
@@ -26,6 +27,8 @@ import { ImportModal } from './components/ImportModal';
 import { ReviewProgressState, ReviewWorkspace } from './components/ReviewWorkspace';
 import { SettingsView } from './components/SettingsView';
 import { Tooltip } from './components/Tooltip';
+import { SOUND_THEMES, SOUND_THEME_LIST } from './data/themes';
+import { playChessSound } from './utils/sound';
 import {
   parseGameInput,
   runAutomatedGameReview,
@@ -695,6 +698,29 @@ export default function App() {
                     Sound Effects
                   </span>
                   {settings.soundEnabled && <Check className="w-3.5 h-3.5 text-[#81b64c]" />}
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const currentIdx = SOUND_THEME_LIST.findIndex(
+                      (t) => t.id === (settings.soundTheme || 'melodic')
+                    );
+                    const nextTheme =
+                      SOUND_THEME_LIST[(currentIdx + 1) % SOUND_THEME_LIST.length];
+                    handleUpdateSettings({ ...settings, soundTheme: nextTheme.id });
+                    playChessSound('move', settings.soundEnabled, nextTheme.id);
+                  }}
+                  className="w-full px-4 py-2.5 text-left text-xs font-medium text-[#edeae4] hover:bg-white/6 flex items-center justify-between gap-2 transition-colors"
+                >
+                  <span className="flex items-center gap-3">
+                    <Music className="w-4 h-4 text-[#b5b0a8]" />
+                    Sound Theme
+                  </span>
+                  <span className="text-[11px] font-medium text-[#96ce5d] truncate">
+                    {(SOUND_THEMES[settings.soundTheme || 'melodic'] || SOUND_THEMES.melodic).name}
+                  </span>
                 </button>
 
                 <button

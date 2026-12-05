@@ -35,6 +35,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   drawArrows: true,
   fingerSlideDrawsArrows: false,
   soundEnabled: true,
+  soundTheme: 'melodic',
   depthPreset: 'balanced',
   enginePlayStrength: 12,
 };

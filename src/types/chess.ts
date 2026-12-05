@@ -13,6 +13,12 @@ export type PieceThemeId =
   | 'glass'
   | 'royal_marble';
 
+export type SoundThemeId =
+  | 'melodic'
+  | 'velvet_piano'
+  | 'crystal_harp'
+  | 'classic_wood';
+
 export type AnalysisDepthPreset = 'fast' | 'balanced' | 'deep' | 'maximum';
 
 export type AnimationSpeed = 'instant' | 'fast' | 'normal' | 'smooth';
@@ -43,6 +49,12 @@ export interface BoardTheme {
 
 export interface PieceTheme {
   id: PieceThemeId;
+  name: string;
+  subtitle: string;
+}
+
+export interface SoundTheme {
+  id: SoundThemeId;
   name: string;
   subtitle: string;
 }
@@ -121,6 +133,7 @@ export interface UserSettings {
   drawArrows: boolean;
   fingerSlideDrawsArrows: boolean;
   soundEnabled: boolean;
+  soundTheme: SoundThemeId;
   depthPreset: AnalysisDepthPreset;
   enginePlayStrength: number; // 1..20 Stockfish Skill Level
 }

@@ -7,9 +7,15 @@ import {
   KeyRound,
   RotateCcw,
   Upload,
+  Volume2,
 } from 'lucide-react';
 import React, { useRef, useState } from 'react';
-import { BOARD_THEMES, BOARD_THEME_LIST, PIECE_THEME_LIST } from '../data/themes';
+import {
+  BOARD_THEMES,
+  BOARD_THEME_LIST,
+  PIECE_THEME_LIST,
+  SOUND_THEME_LIST,
+} from '../data/themes';
 import { DEPTH_PRESET_CONFIG } from '../services/reviewAnalyzer';
 import { getEnginePlayLevelElo } from '../services/stockfishEngine';
 import {
@@ -25,6 +31,7 @@ import {
   GameReviewReport,
   UserSettings,
 } from '../types/chess';
+import { ChessSoundType, playChessSound } from '../utils/sound';
 import { ChessPieceSvg } from './ChessPieces';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -290,6 +297,70 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   <div className="min-w-0">
                     <span className="block text-xs font-medium truncate">{pt.name}</span>
                     <span className="block text-[10px] text-[#8d877f] truncate">{pt.subtitle}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="pt-3 border-t border-white/8">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+            <span className="text-xs font-medium text-[#c8c3bb]">Sound Theme</span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {(
+                [
+                  { type: 'move', label: 'Move' },
+                  { type: 'capture', label: 'Capture' },
+                  { type: 'check', label: 'Check' },
+                  { type: 'mate', label: 'Mate' },
+                ] as Array<{ type: ChessSoundType; label: string }>
+              ).map((item) => (
+                <button
+                  key={item.type}
+                  type="button"
+                  onClick={() =>
+                    playChessSound(item.type, true, settings.soundTheme || 'melodic')
+                  }
+                  className="px-2 py-1 rounded-md bg-[#1e1c1a] hover:bg-[#2d2a27] border border-white/8 text-[11px] font-medium text-[#b5b0a8] hover:text-white transition-colors cursor-pointer"
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {SOUND_THEME_LIST.map((st) => {
+              const selected = (settings.soundTheme || 'melodic') === st.id;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => {
+                    update('soundTheme', st.id);
+                    playChessSound('move', true, st.id);
+                  }}
+                  className={`flex items-center gap-3 p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                    selected
+                      ? 'bg-[#81b64c]/18 border-[#81b64c] text-white'
+                      : 'bg-[#1e1c1a] border-white/8 text-[#c8c3bb] hover:bg-[#2d2a27]'
+                  }`}
+                >
+                  <div
+                    className={`w-9 h-9 rounded-md flex items-center justify-center shrink-0 ring-1 ${
+                      selected
+                        ? 'bg-[#81b64c]/20 ring-[#81b64c]/50 text-[#96ce5d]'
+                        : 'bg-[#262421] ring-white/15 text-[#9c968e]'
+                    }`}
+                  >
+                    <Volume2 className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="block text-xs font-medium truncate">{st.name}</span>
+                    <span className="block text-[10px] text-[#8d877f] truncate">
+                      {st.subtitle}
+                    </span>
                   </div>
                 </button>
               );

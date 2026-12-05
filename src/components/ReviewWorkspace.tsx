@@ -40,12 +40,27 @@ import {
   UserSettings,
   VsEngineMoveEntry,
 } from '../types/chess';
-import { playChessSound } from '../utils/sound';
+import { ChessSoundType, playChessSound } from '../utils/sound';
 import { ChessBoard, PremoveMove } from './ChessBoard';
 import { EvalBar } from './EvalBar';
 import { EvalGraph } from './EvalGraph';
 import { CLASSIFICATION_META, MoveBadge } from './MoveBadge';
 import { Tooltip } from './Tooltip';
+
+function resolveMoveSoundType(
+  chess: Chess,
+  san: string,
+  hadCapture: boolean,
+  hadPromotion: boolean
+): ChessSoundType {
+  if (chess.isCheckmate()) return 'mate';
+  if (chess.isGameOver()) return 'end';
+  if (chess.inCheck()) return 'check';
+  if (hadPromotion) return 'promote';
+  if (hadCapture) return 'capture';
+  if (san.startsWith('O-')) return 'castle';
+  return 'move';
+}
 
 export interface ReviewProgressState {
   active: boolean;
@@ -871,14 +886,14 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
             });
             if (mv) {
               playChessSound(
-                nextChess.inCheck()
-                  ? 'check'
-                  : mv.captured
-                  ? 'capture'
-                  : mv.san.startsWith('O-')
-                  ? 'castle'
-                  : 'move',
-                settings.soundEnabled
+                resolveMoveSoundType(
+                  nextChess,
+                  mv.san,
+                  Boolean(mv.captured),
+                  Boolean(mv.promotion)
+                ),
+                settings.soundEnabled,
+                settings.soundTheme
               );
               setVsEngineMoves((prev) => [
                 ...prev,
@@ -916,6 +931,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
     settings.threads,
     settings.hashMb,
     settings.soundEnabled,
+    settings.soundTheme,
   ]);
 
   // Clear premove when leaving Play vs Engine or browsing past moves
@@ -942,20 +958,20 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
       if (mv) {
         const ch = new Chess(mv.fenAfter);
         playChessSound(
-          ch.inCheck()
-            ? 'check'
-            : mv.san.includes('x')
-            ? 'capture'
-            : mv.san.startsWith('O-')
-            ? 'castle'
-            : 'move',
-          settings.soundEnabled
+          resolveMoveSoundType(
+            ch,
+            mv.san,
+            mv.san.includes('x'),
+            mv.san.includes('=')
+          ),
+          settings.soundEnabled,
+          settings.soundTheme
         );
       }
       setCurrentPly(nextPly);
     }, 850);
     return () => clearTimeout(timer);
-  }, [isActive, autoPlay, currentPly, report, branchAnchorPly, settings.soundEnabled]);
+  }, [isActive, autoPlay, currentPly, report, branchAnchorPly, settings.soundEnabled, settings.soundTheme]);
 
   // Scroll active move inside its own containers only (never scroll page/window)
   useEffect(() => {
@@ -1003,20 +1019,20 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
         if (mv) {
           const ch = new Chess(mv.fenAfter);
           playChessSound(
-            ch.inCheck()
-              ? 'check'
-              : mv.san.includes('x')
-              ? 'capture'
-              : mv.san.startsWith('O-')
-              ? 'castle'
-              : 'move',
-            settings.soundEnabled
+            resolveMoveSoundType(
+              ch,
+              mv.san,
+              mv.san.includes('x'),
+              mv.san.includes('=')
+            ),
+            settings.soundEnabled,
+            settings.soundTheme
           );
         }
       }
       setCurrentPly(clamped);
     },
-    [report, currentPly, settings.soundEnabled]
+    [report, currentPly, settings.soundEnabled, settings.soundTheme]
   );
 
   const handleStepPrev = useCallback(() => {
@@ -1208,16 +1224,14 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
         if (!mv) return false;
 
         playChessSound(
-          chess.isGameOver()
-            ? 'end'
-            : chess.inCheck()
-            ? 'check'
-            : mv.captured
-            ? 'capture'
-            : mv.san.startsWith('O-')
-            ? 'castle'
-            : 'move',
-          settings.soundEnabled
+          resolveMoveSoundType(
+            chess,
+            mv.san,
+            Boolean(mv.captured),
+            Boolean(mv.promotion)
+          ),
+          settings.soundEnabled,
+          settings.soundTheme
         );
 
         setUserArrows([]);
@@ -1347,6 +1361,7 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
       playVsEngineConfig,
       effectiveVsCount,
       settings.soundEnabled,
+      settings.soundTheme,
       engineLines,
       isViewingCustomFen,
       report,

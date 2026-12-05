@@ -1,4 +1,11 @@
-import { BoardTheme, BoardThemeId, PieceTheme, PieceThemeId } from '../types/chess';
+import {
+  BoardTheme,
+  BoardThemeId,
+  PieceTheme,
+  PieceThemeId,
+  SoundTheme,
+  SoundThemeId,
+} from '../types/chess';
 
 export const BOARD_THEMES: Record<BoardThemeId, BoardTheme> = {
   walnut: {
@@ -96,3 +103,28 @@ export const PIECE_THEMES: Record<PieceThemeId, PieceTheme> = {
 };
 
 export const PIECE_THEME_LIST: PieceTheme[] = Object.values(PIECE_THEMES);
+
+export const SOUND_THEMES: Record<SoundThemeId, SoundTheme> = {
+  melodic: {
+    id: 'melodic',
+    name: 'Melodic Chimes',
+    subtitle: 'Warm marimba & bell tones',
+  },
+  velvet_piano: {
+    id: 'velvet_piano',
+    name: 'Velvet Piano',
+    subtitle: 'Soft Rhodes & felt chords',
+  },
+  crystal_harp: {
+    id: 'crystal_harp',
+    name: 'Crystal Harp',
+    subtitle: 'Airy pentatonic plucks',
+  },
+  classic_wood: {
+    id: 'classic_wood',
+    name: 'Classic Wood',
+    subtitle: 'Acoustic board & chimes',
+  },
+};
+
+export const SOUND_THEME_LIST: SoundTheme[] = Object.values(SOUND_THEMES);
