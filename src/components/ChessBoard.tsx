@@ -92,6 +92,17 @@ function squareToCoords(sq: string, flipped: boolean): { x: number; y: number } 
   return { x: col * 100 + 50, y: row * 100 + 50 };
 }
 
+function isKnightDelta(from: string, to: string): boolean {
+  const f1 = FILES.indexOf(from[0] as (typeof FILES)[number]);
+  const r1 = RANKS.indexOf(from[1] as (typeof RANKS)[number]);
+  const f2 = FILES.indexOf(to[0] as (typeof FILES)[number]);
+  const r2 = RANKS.indexOf(to[1] as (typeof RANKS)[number]);
+  if (f1 < 0 || r1 < 0 || f2 < 0 || r2 < 0) return false;
+  const df = Math.abs(f2 - f1);
+  const dr = Math.abs(r2 - r1);
+  return (df === 2 && dr === 1) || (df === 1 && dr === 2);
+}
+
 function parseBoardPieces(fen: string): Map<Square, PieceCode> {
   const map = new Map<Square, PieceCode>();
   const placement = fen.split(' ')[0] || '';
@@ -604,7 +615,43 @@ export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
   const displayRanks = flipped ? [...RANKS].reverse() : RANKS;
   const displayFiles = flipped ? [...FILES].reverse() : FILES;
 
-  const allArrows: Array<{ from: string; to: string; color: string; isBest?: boolean }> = [];
+  const crowdedKnightOrigins = useMemo(() => {
+    const targetsByOrigin = new Map<string, Set<string>>();
+    const register = (from: string, to: string) => {
+      if (from === to || !isKnightDelta(from, to)) return;
+      const originPiece = piecesMap.get(from as Square);
+      if (originPiece && originPiece[1] !== 'N') return;
+      let targets = targetsByOrigin.get(from);
+      if (!targets) {
+        targets = new Set<string>();
+        targetsByOrigin.set(from, targets);
+      }
+      targets.add(to);
+    };
+
+    for (const a of userArrows) {
+      register(a.from, a.to);
+    }
+    if (drawingArrow && drawingArrow.from !== drawingArrow.to) {
+      register(drawingArrow.from, drawingArrow.to);
+    }
+
+    const crowded = new Set<string>();
+    for (const [origin, targets] of targetsByOrigin) {
+      if (targets.size >= 4) {
+        crowded.add(origin);
+      }
+    }
+    return crowded;
+  }, [userArrows, drawingArrow, piecesMap]);
+
+  const allArrows: Array<{
+    from: string;
+    to: string;
+    color: string;
+    isBest?: boolean;
+    isCrowdedKnight?: boolean;
+  }> = [];
   if (bestMoveArrow && bestMoveArrow.from && bestMoveArrow.to && bestMoveArrow.from !== bestMoveArrow.to) {
     allArrows.push({
       from: bestMoveArrow.from,
@@ -614,13 +661,23 @@ export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
     });
   }
   for (const a of userArrows) {
-    allArrows.push({ from: a.from, to: a.to, color: ARROW_COLORS[a.color] });
+    const isCrowdedKnight = isKnightDelta(a.from, a.to) && crowdedKnightOrigins.has(a.from);
+    allArrows.push({
+      from: a.from,
+      to: a.to,
+      color: isCrowdedKnight ? ARROW_COLORS.red : ARROW_COLORS[a.color],
+      isCrowdedKnight,
+    });
   }
   if (drawingArrow && drawingArrow.from !== drawingArrow.to) {
+    const isCrowdedKnight =
+      isKnightDelta(drawingArrow.from, drawingArrow.to) &&
+      crowdedKnightOrigins.has(drawingArrow.from);
     allArrows.push({
       from: drawingArrow.from,
       to: drawingArrow.to,
-      color: ARROW_COLORS[drawingArrow.color],
+      color: isCrowdedKnight ? ARROW_COLORS.red : ARROW_COLORS[drawingArrow.color],
+      isCrowdedKnight,
     });
   }
 
@@ -795,9 +852,9 @@ export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
               const isKnightMove =
                 (absDx === 200 && absDy === 100) || (absDx === 100 && absDy === 200);
 
-              const strokeWidth = arrow.isBest ? 16 : 14;
-              const headWidth = arrow.isBest ? 20 : 18;
-              const groupOpacity = arrow.isBest ? 0.88 : 0.82;
+              const strokeWidth = arrow.isCrowdedKnight ? 18 : arrow.isBest ? 16 : 14;
+              const headWidth = arrow.isCrowdedKnight ? 22 : arrow.isBest ? 20 : 18;
+              const groupOpacity = arrow.isBest || arrow.isCrowdedKnight ? 0.88 : 0.82;
 
               if (isKnightMove) {
                 // Draw L-shaped knight arrow: 2 squares along primary axis, then 90-degree turn into destination
