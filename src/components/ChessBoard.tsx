@@ -24,10 +24,10 @@ const ANIMATION_MS: Record<AnimationSpeed, number> = {
 };
 
 const ARROW_COLORS: Record<ArrowColor, string> = {
-  green: 'rgba(129, 182, 76, 0.86)',
-  amber: 'rgba(245, 166, 35, 0.88)',
-  red: 'rgba(220, 62, 58, 0.88)',
-  blue: 'rgba(66, 153, 225, 0.86)',
+  green: '#81b64c',
+  amber: '#f5a623',
+  red: '#dc3e3a',
+  blue: '#4299e1',
 };
 
 export interface PremoveMove {
@@ -609,7 +609,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
     allArrows.push({
       from: bestMoveArrow.from,
       to: bestMoveArrow.to,
-      color: 'rgba(129, 182, 76, 0.92)',
+      color: '#81b64c',
       isBest: true,
     });
   }
@@ -790,6 +790,54 @@ export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
               const p2 = squareToCoords(arrow.to, flipped);
               const dx = p2.x - p1.x;
               const dy = p2.y - p1.y;
+              const absDx = Math.round(Math.abs(dx));
+              const absDy = Math.round(Math.abs(dy));
+              const isKnightMove =
+                (absDx === 200 && absDy === 100) || (absDx === 100 && absDy === 200);
+
+              const strokeWidth = arrow.isBest ? 16 : 14;
+              const headWidth = arrow.isBest ? 20 : 18;
+              const groupOpacity = arrow.isBest ? 0.88 : 0.82;
+
+              if (isKnightMove) {
+                // Draw L-shaped knight arrow: 2 squares along primary axis, then 90-degree turn into destination
+                const cornerX = absDx > absDy ? p2.x : p1.x;
+                const cornerY = absDx > absDy ? p1.y : p2.y;
+
+                const u1x = Math.sign(cornerX - p1.x);
+                const u1y = Math.sign(cornerY - p1.y);
+                const u2x = Math.sign(p2.x - cornerX);
+                const u2y = Math.sign(p2.y - cornerY);
+
+                const startX = p1.x + u1x * 16;
+                const startY = p1.y + u1y * 16;
+                const tipX = p2.x - u2x * 10;
+                const tipY = p2.y - u2y * 10;
+                const lineEndX = tipX - u2x * 24;
+                const lineEndY = tipY - u2y * 24;
+
+                const perpX = -u2y;
+                const perpY = u2x;
+                const h1x = lineEndX + perpX * headWidth;
+                const h1y = lineEndY + perpY * headWidth;
+                const h2x = lineEndX - perpX * headWidth;
+                const h2y = lineEndY - perpY * headWidth;
+
+                return (
+                  <g key={`${arrow.from}-${arrow.to}-${idx}`} opacity={groupOpacity}>
+                    <path
+                      d={`M ${startX} ${startY} L ${cornerX} ${cornerY} L ${lineEndX} ${lineEndY}`}
+                      fill="none"
+                      stroke={arrow.color}
+                      strokeWidth={strokeWidth}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <polygon points={`${tipX},${tipY} ${h1x},${h1y} ${h2x},${h2y}`} fill={arrow.color} />
+                  </g>
+                );
+              }
+
               const len = Math.hypot(dx, dy);
               if (len < 10) return null;
               const ux = dx / len;
@@ -805,21 +853,20 @@ export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
               // Arrowhead triangle
               const perpX = -uy;
               const perpY = ux;
-              const headWidth = arrow.isBest ? 20 : 18;
               const h1x = lineEndX + perpX * headWidth;
               const h1y = lineEndY + perpY * headWidth;
               const h2x = lineEndX - perpX * headWidth;
               const h2y = lineEndY - perpY * headWidth;
 
               return (
-                <g key={`${arrow.from}-${arrow.to}-${idx}`} opacity={arrow.isBest ? 0.9 : 0.86}>
+                <g key={`${arrow.from}-${arrow.to}-${idx}`} opacity={groupOpacity}>
                   <line
                     x1={startX}
                     y1={startY}
                     x2={lineEndX}
                     y2={lineEndY}
                     stroke={arrow.color}
-                    strokeWidth={arrow.isBest ? 16 : 14}
+                    strokeWidth={strokeWidth}
                     strokeLinecap="round"
                   />
                   <polygon points={`${tipX},${tipY} ${h1x},${h1y} ${h2x},${h2y}`} fill={arrow.color} />
