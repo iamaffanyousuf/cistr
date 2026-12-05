@@ -481,60 +481,71 @@ export default function App() {
     [navigateView]
   );
 
-  const navItems: Array<{ id: AppView; label: string; mobileLabel: string; icon: React.ReactNode }> = [
+  const navItems: Array<{
+    id: AppView;
+    label: string;
+    mobileLabel: string;
+    icon: React.ReactNode;
+    desktopIcon: React.ReactNode;
+  }> = [
     {
       id: 'review',
       label: 'Review',
       mobileLabel: 'Review',
       icon: <SearchCheck className="w-5 h-5" />,
+      desktopIcon: <SearchCheck className="w-4 h-4" />,
     },
     {
       id: 'editor',
       label: 'Board Editor',
       mobileLabel: 'Editor',
       icon: <Grid3X3 className="w-5 h-5" />,
+      desktopIcon: <Grid3X3 className="w-4 h-4" />,
     },
     {
       id: 'chesscom',
       label: 'Chess.com',
       mobileLabel: 'Chess.com',
       icon: <Globe className="w-5 h-5" />,
+      desktopIcon: <Globe className="w-4 h-4" />,
     },
     {
       id: 'games',
       label: 'Saved Games',
       mobileLabel: 'Saved',
       icon: <Bookmark className="w-5 h-5" />,
+      desktopIcon: <Bookmark className="w-4 h-4" />,
     },
     {
       id: 'settings',
       label: 'Settings',
       mobileLabel: 'Settings',
       icon: <Settings className="w-5 h-5" />,
+      desktopIcon: <Settings className="w-4 h-4" />,
     },
   ];
 
   return (
     <div className="min-h-screen md:min-h-0 md:h-full md:max-h-full md:overflow-hidden flex flex-col bg-[#1e1c1a] text-[#edeae4]">
-      {/* Top Bar: Brand + Nav Links + [Menu] */}
+      {/* Top Bar: Brand + Button Navigation + [Menu] */}
       <header className="sticky top-0 z-40 bg-[#1e1c1a]/95 backdrop-blur-md border-b border-white/8 shrink-0">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 md:h-12 flex items-center justify-between gap-4 sm:gap-8">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-3 md:gap-6">
           {/* Zone 1: Brand Icon + Wordmark */}
           <button
             type="button"
             onClick={() => navigateView('review')}
-            className="inline-flex items-center gap-2 text-lg font-bold tracking-tight text-[#f3f0ea] whitespace-nowrap shrink-0 hover:text-[#81b64c] transition-colors"
+            className="inline-flex items-center gap-2.5 md:px-2.5 md:py-1.5 md:-ml-2.5 md:rounded-xl md:hover:bg-white/[0.04] text-lg md:text-xl font-bold tracking-tight text-[#f3f0ea] whitespace-nowrap shrink-0 hover:text-[#96ce5d] transition-colors"
           >
             <img
               src="/icon.png"
               alt=""
-              className="w-7 h-7 rounded-lg object-cover shrink-0"
+              className="w-7 h-7 md:w-8 md:h-8 rounded-lg object-cover shrink-0 shadow-sm"
             />
             <span>cistr</span>
           </button>
 
-          {/* Zone 2: Concise single-line nav links */}
-          <nav className="hidden md:flex items-center gap-6" aria-label="Primary navigation">
+          {/* Zone 2: Minimal button-style primary actions on tablet & desktop */}
+          <nav className="hidden md:flex items-center gap-1.5 lg:gap-2" aria-label="Primary navigation">
             {navItems.map((item) => {
               const active = view === item.id;
               return (
@@ -542,13 +553,21 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => navigateView(item.id)}
-                  className={`py-1 text-sm font-medium transition-colors whitespace-nowrap shrink-0 border-b-2 ${
+                  aria-current={active ? 'page' : undefined}
+                  className={`h-10 md:px-3.5 lg:px-4 rounded-xl text-[13px] lg:text-sm font-medium border transition-all whitespace-nowrap shrink-0 inline-flex items-center gap-2 cursor-pointer ${
                     active
-                      ? 'text-[#f3f0ea] border-[#81b64c]'
-                      : 'text-[#9c968e] border-transparent hover:text-[#edeae4]'
+                      ? 'bg-[#81b64c]/16 border-[#81b64c]/45 text-[#f3f0ea] shadow-[0_1px_3px_rgba(0,0,0,0.22)]'
+                      : 'bg-[#262421]/75 hover:bg-[#2f2c28] border-white/8 hover:border-white/15 text-[#b5b0a8] hover:text-[#f3f0ea]'
                   }`}
                 >
-                  {item.label}
+                  <span
+                    className={`hidden lg:inline-flex shrink-0 transition-colors ${
+                      active ? 'text-[#96ce5d]' : 'text-[#8e8880]'
+                    }`}
+                  >
+                    {item.desktopIcon}
+                  </span>
+                  <span>{item.label}</span>
                 </button>
               );
             })}
@@ -563,13 +582,13 @@ export default function App() {
                 aria-expanded={menuOpen}
                 aria-haspopup="menu"
                 aria-label="Options menu"
-                className={`w-9 h-9 rounded-lg border flex items-center justify-center transition-colors shrink-0 ${
+                className={`w-9 h-9 md:w-10 md:h-10 rounded-xl border flex items-center justify-center transition-all shrink-0 cursor-pointer ${
                   menuOpen
-                    ? 'bg-[#36332f] border-[#81b64c] text-white'
-                    : 'bg-[#262421] hover:bg-[#312e2b] border-white/10 text-[#edeae4]'
+                    ? 'bg-[#34312d] border-[#81b64c]/55 text-white'
+                    : 'bg-[#262421]/85 hover:bg-[#2f2c28] border-white/10 hover:border-white/18 text-[#edeae4]'
                 }`}
               >
-                <Menu className="w-4 h-4" />
+                <Menu className="w-4 h-4 md:w-[18px] md:h-[18px]" />
               </button>
             </Tooltip>
 

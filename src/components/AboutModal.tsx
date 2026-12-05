@@ -42,13 +42,14 @@ const OTHER_PROJECTS: ProjectItem[] = [
     url: 'https://2million.vercel.app/',
   },
   {
-    name: 'ChestXRay Analyzer',
-    subtitle: 'Chest X-Ray Disease Classification',
+    name: 'ChestXRay Analyzer AI',
+    subtitle: 'Chest X-Ray Disease Classification AI',
+    url: 'https://iamaffanyousuf-chest-xray-analyzer.hf.space/'
   },
   {
-    name: 'PyLink',
+    name: 'piLynk',
     subtitle: 'Developer utility',
-    badge: 'Coming Soon',
+    url: 'https://play.google.com/store/apps/details?id=com.iamaffanyousuf.pilynk&pcampaignid=web_share',
   },
 ];
 
