@@ -1,7 +1,7 @@
 import React from 'react';
 import { MoveClassification } from '../types/chess';
 
-export interface ClassificationMeta {
+interface ClassificationMeta {
   label: string;
   symbol: string;
   color: string;

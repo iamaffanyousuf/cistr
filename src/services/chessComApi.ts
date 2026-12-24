@@ -1,6 +1,6 @@
 export type ChessComTimeClass = 'bullet' | 'blitz' | 'rapid' | 'daily' | 'unknown';
 
-export interface ChessComPlayerSide {
+interface ChessComPlayerSide {
   username: string;
   rating: number;
   result: string;
@@ -24,7 +24,7 @@ export interface ChessComGame {
   };
 }
 
-export interface ChessComModeStats {
+interface ChessComModeStats {
   games: number;
   win: number;
   loss: number;
@@ -103,7 +103,7 @@ function extractPgnHeader(pgn: string, header: string): string {
   return match?.[1]?.trim() || '';
 }
 
-export function extractOpeningFromPgn(pgn: string): string {
+function extractOpeningFromPgn(pgn: string): string {
   const openingHeader = extractPgnHeader(pgn, 'Opening');
   if (openingHeader && openingHeader !== '?') {
     return openingHeader;

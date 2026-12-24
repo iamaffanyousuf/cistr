@@ -290,7 +290,7 @@ function isTruePieceSacrifice(params: {
   return false;
 }
 
-export function computeEffectiveWinLoss(
+function computeEffectiveWinLoss(
   before: Pick<PositionEvalSnapshot, 'cp' | 'mate'>,
   after: Pick<PositionEvalSnapshot, 'cp' | 'mate'>,
   moverIsWhite: boolean,
@@ -499,7 +499,7 @@ export function classifyPlayedMove(params: {
   return { classification, bestMoveUci, bestMoveSan };
 }
 
-export interface ParsedImportInput {
+interface ParsedImportInput {
   type: 'pgn' | 'fen';
   initialFen: string;
   white: string;

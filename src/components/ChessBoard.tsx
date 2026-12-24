@@ -15,6 +15,8 @@ import { MoveBadge } from './MoveBadge';
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'] as const;
+const REVERSED_FILES = [...FILES].reverse();
+const REVERSED_RANKS = [...RANKS].reverse();
 
 const ANIMATION_MS: Record<AnimationSpeed, number> = {
   instant: 0,
@@ -101,6 +103,30 @@ function isKnightDelta(from: string, to: string): boolean {
   const df = Math.abs(f2 - f1);
   const dr = Math.abs(r2 - r1);
   return (df === 2 && dr === 1) || (df === 1 && dr === 2);
+}
+
+function computeArrowHead(
+  tipCenterX: number,
+  tipCenterY: number,
+  ux: number,
+  uy: number,
+  headWidth: number
+) {
+  const tipX = tipCenterX - ux * 10;
+  const tipY = tipCenterY - uy * 10;
+  const lineEndX = tipX - ux * 24;
+  const lineEndY = tipY - uy * 24;
+  const perpX = -uy;
+  const perpY = ux;
+  const h1x = lineEndX + perpX * headWidth;
+  const h1y = lineEndY + perpY * headWidth;
+  const h2x = lineEndX - perpX * headWidth;
+  const h2y = lineEndY - perpY * headWidth;
+  return {
+    lineEndX,
+    lineEndY,
+    points: `${tipX},${tipY} ${h1x},${h1y} ${h2x},${h2y}`,
+  };
 }
 
 function parseBoardPieces(fen: string): Map<Square, PieceCode> {
@@ -612,8 +638,16 @@ export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
     setDrawingArrow(null);
   };
 
-  const displayRanks = flipped ? [...RANKS].reverse() : RANKS;
-  const displayFiles = flipped ? [...FILES].reverse() : FILES;
+  const displayRanks = flipped ? REVERSED_RANKS : RANKS;
+  const displayFiles = flipped ? REVERSED_FILES : FILES;
+
+  const highlightMap = useMemo(() => {
+    const map = new Map<string, SquareHighlight>();
+    for (const h of userHighlights) {
+      map.set(h.square, h);
+    }
+    return map;
+  }, [userHighlights]);
 
   const crowdedKnightOrigins = useMemo(() => {
     const targetsByOrigin = new Map<string, Set<string>>();
@@ -697,9 +731,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
         {displayRanks.map((rank, rIdx) =>
           displayFiles.map((file, fIdx) => {
             const sq = `${file}${rank}` as Square;
-            const fileIndex = FILES.indexOf(file);
-            const rankIndex = RANKS.indexOf(rank);
-            const isLight = (fileIndex + rankIndex) % 2 === 0;
+            const isLight = (rIdx + fIdx) % 2 === 0;
             const piece = piecesMap.get(sq);
 
             const isSelected = selectedSquare === sq;
@@ -709,7 +741,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
             const isLegal = legalTargets.has(sq);
             const isCheck = kingInCheckSquare === sq;
             const isThreatened = threatenedSet.has(sq);
-            const highlightObj = userHighlights.find((h) => h.square === sq);
+            const highlightObj = highlightMap.get(sq);
 
             const showRankCoord = fIdx === 0;
             const showFileCoord = rIdx === 7;
@@ -857,40 +889,27 @@ export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
               const groupOpacity = arrow.isBest || arrow.isCrowdedKnight ? 0.88 : 0.82;
 
               if (isKnightMove) {
-                // Draw L-shaped knight arrow: 2 squares along primary axis, then 90-degree turn into destination
                 const cornerX = absDx > absDy ? p2.x : p1.x;
                 const cornerY = absDx > absDy ? p1.y : p2.y;
-
                 const u1x = Math.sign(cornerX - p1.x);
                 const u1y = Math.sign(cornerY - p1.y);
                 const u2x = Math.sign(p2.x - cornerX);
                 const u2y = Math.sign(p2.y - cornerY);
-
                 const startX = p1.x + u1x * 16;
                 const startY = p1.y + u1y * 16;
-                const tipX = p2.x - u2x * 10;
-                const tipY = p2.y - u2y * 10;
-                const lineEndX = tipX - u2x * 24;
-                const lineEndY = tipY - u2y * 24;
-
-                const perpX = -u2y;
-                const perpY = u2x;
-                const h1x = lineEndX + perpX * headWidth;
-                const h1y = lineEndY + perpY * headWidth;
-                const h2x = lineEndX - perpX * headWidth;
-                const h2y = lineEndY - perpY * headWidth;
+                const head = computeArrowHead(p2.x, p2.y, u2x, u2y, headWidth);
 
                 return (
                   <g key={`${arrow.from}-${arrow.to}-${idx}`} opacity={groupOpacity}>
                     <path
-                      d={`M ${startX} ${startY} L ${cornerX} ${cornerY} L ${lineEndX} ${lineEndY}`}
+                      d={`M ${startX} ${startY} L ${cornerX} ${cornerY} L ${head.lineEndX} ${head.lineEndY}`}
                       fill="none"
                       stroke={arrow.color}
                       strokeWidth={strokeWidth}
                       strokeLinecap="round"
                       strokeLinejoin="round"
                     />
-                    <polygon points={`${tipX},${tipY} ${h1x},${h1y} ${h2x},${h2y}`} fill={arrow.color} />
+                    <polygon points={head.points} fill={arrow.color} />
                   </g>
                 );
               }
@@ -899,34 +918,22 @@ export const ChessBoard: React.FC<ChessBoardProps> = React.memo(({
               if (len < 10) return null;
               const ux = dx / len;
               const uy = dy / len;
-
               const startX = p1.x + ux * 16;
               const startY = p1.y + uy * 16;
-              const tipX = p2.x - ux * 10;
-              const tipY = p2.y - uy * 10;
-              const lineEndX = tipX - ux * 24;
-              const lineEndY = tipY - uy * 24;
-
-              // Arrowhead triangle
-              const perpX = -uy;
-              const perpY = ux;
-              const h1x = lineEndX + perpX * headWidth;
-              const h1y = lineEndY + perpY * headWidth;
-              const h2x = lineEndX - perpX * headWidth;
-              const h2y = lineEndY - perpY * headWidth;
+              const head = computeArrowHead(p2.x, p2.y, ux, uy, headWidth);
 
               return (
                 <g key={`${arrow.from}-${arrow.to}-${idx}`} opacity={groupOpacity}>
                   <line
                     x1={startX}
                     y1={startY}
-                    x2={lineEndX}
-                    y2={lineEndY}
+                    x2={head.lineEndX}
+                    y2={head.lineEndY}
                     stroke={arrow.color}
                     strokeWidth={strokeWidth}
                     strokeLinecap="round"
                   />
-                  <polygon points={`${tipX},${tipY} ${h1x},${h1y} ${h2x},${h2y}`} fill={arrow.color} />
+                  <polygon points={head.points} fill={arrow.color} />
                 </g>
               );
             })}

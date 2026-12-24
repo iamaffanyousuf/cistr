@@ -297,11 +297,9 @@ export const AppTour: React.FC<AppTourProps> = ({
       measureAndPosition();
     };
 
-    const rafId = requestAnimationFrame(scrollAndMeasure);
     const shortTimer = window.setTimeout(scrollAndMeasure, 70);
     const settleTimer = window.setTimeout(measureAndPosition, 260);
     return () => {
-      cancelAnimationFrame(rafId);
       window.clearTimeout(shortTimer);
       window.clearTimeout(settleTimer);
     };

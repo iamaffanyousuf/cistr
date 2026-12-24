@@ -74,7 +74,7 @@ export const BOARD_THEMES: Record<BoardThemeId, BoardTheme> = {
 
 export const BOARD_THEME_LIST: BoardTheme[] = Object.values(BOARD_THEMES);
 
-export const PIECE_THEMES: Record<PieceThemeId, PieceTheme> = {
+const PIECE_THEMES: Record<PieceThemeId, PieceTheme> = {
   classic: {
     id: 'classic',
     name: 'Classic',

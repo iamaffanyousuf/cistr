@@ -71,6 +71,50 @@ const DEFAULT_WORKSPACE_STATE: ReviewWorkspaceSessionState = {
 const VALID_VIEWS: AppView[] = ['review', 'editor', 'chesscom', 'games', 'settings'];
 const TOUR_COMPLETED_KEY = 'cistr_tour_completed_v1';
 
+const NAV_ITEMS: Array<{
+  id: AppView;
+  label: string;
+  mobileLabel: string;
+  icon: React.ReactNode;
+  desktopIcon: React.ReactNode;
+}> = [
+  {
+    id: 'review',
+    label: 'Review',
+    mobileLabel: 'Review',
+    icon: <SearchCheck className="w-5 h-5" />,
+    desktopIcon: <SearchCheck className="w-4 h-4" />,
+  },
+  {
+    id: 'editor',
+    label: 'Board Editor',
+    mobileLabel: 'Editor',
+    icon: <Grid3X3 className="w-5 h-5" />,
+    desktopIcon: <Grid3X3 className="w-4 h-4" />,
+  },
+  {
+    id: 'chesscom',
+    label: 'Chess.com',
+    mobileLabel: 'Chess.com',
+    icon: <Globe className="w-5 h-5" />,
+    desktopIcon: <Globe className="w-4 h-4" />,
+  },
+  {
+    id: 'games',
+    label: 'Saved Games',
+    mobileLabel: 'Saved',
+    icon: <Bookmark className="w-5 h-5" />,
+    desktopIcon: <Bookmark className="w-4 h-4" />,
+  },
+  {
+    id: 'settings',
+    label: 'Settings',
+    mobileLabel: 'Settings',
+    icon: <Settings className="w-5 h-5" />,
+    desktopIcon: <Settings className="w-4 h-4" />,
+  },
+];
+
 export default function App() {
   const initialSyncSessionRef = useRef<ActiveWorkspaceSession | null | undefined>(undefined);
   if (initialSyncSessionRef.current === undefined) {
@@ -522,50 +566,6 @@ export default function App() {
     [navigateView]
   );
 
-  const navItems: Array<{
-    id: AppView;
-    label: string;
-    mobileLabel: string;
-    icon: React.ReactNode;
-    desktopIcon: React.ReactNode;
-  }> = [
-    {
-      id: 'review',
-      label: 'Review',
-      mobileLabel: 'Review',
-      icon: <SearchCheck className="w-5 h-5" />,
-      desktopIcon: <SearchCheck className="w-4 h-4" />,
-    },
-    {
-      id: 'editor',
-      label: 'Board Editor',
-      mobileLabel: 'Editor',
-      icon: <Grid3X3 className="w-5 h-5" />,
-      desktopIcon: <Grid3X3 className="w-4 h-4" />,
-    },
-    {
-      id: 'chesscom',
-      label: 'Chess.com',
-      mobileLabel: 'Chess.com',
-      icon: <Globe className="w-5 h-5" />,
-      desktopIcon: <Globe className="w-4 h-4" />,
-    },
-    {
-      id: 'games',
-      label: 'Saved Games',
-      mobileLabel: 'Saved',
-      icon: <Bookmark className="w-5 h-5" />,
-      desktopIcon: <Bookmark className="w-4 h-4" />,
-    },
-    {
-      id: 'settings',
-      label: 'Settings',
-      mobileLabel: 'Settings',
-      icon: <Settings className="w-5 h-5" />,
-      desktopIcon: <Settings className="w-4 h-4" />,
-    },
-  ];
-
   return (
     <div className="min-h-screen md:min-h-0 md:h-full md:max-h-full md:overflow-hidden flex flex-col bg-[#1e1c1a] text-[#edeae4]">
       {/* Top Bar: Brand + Button Navigation + [Menu] */}
@@ -587,7 +587,7 @@ export default function App() {
 
           {/* Zone 2: Minimal button-style primary actions on tablet & desktop */}
           <nav className="hidden md:flex items-center gap-1.5 lg:gap-2" aria-label="Primary navigation">
-            {navItems.map((item) => {
+            {NAV_ITEMS.map((item) => {
               const active = view === item.id;
               return (
                 <button
@@ -973,7 +973,7 @@ export default function App() {
         aria-label="Mobile navigation"
       >
         <div className="grid grid-cols-5 h-14">
-          {navItems.map((item) => {
+          {NAV_ITEMS.map((item) => {
             const active = view === item.id;
             return (
               <button

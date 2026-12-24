@@ -1,10 +1,10 @@
-export interface OpeningEntry {
+interface OpeningEntry {
   eco: string;
   name: string;
   moves: string[];
 }
 
-export interface OpeningMatch {
+interface OpeningMatch {
   eco: string;
   name: string;
   matchedPly: number;

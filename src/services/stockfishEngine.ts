@@ -61,7 +61,7 @@ function parseInfoLine(line: string): ParsedInfo | null {
   return { depth, multipv, scoreCp, scoreMate, isBound, nodes, nps, pv };
 }
 
-export function pvUciToSan(fen: string, pvUci: string[], maxMoves = 8): string[] {
+function pvUciToSan(fen: string, pvUci: string[], maxMoves = 8): string[] {
   const result: string[] = [];
   try {
     const chess = new Chess(fen);

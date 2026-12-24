@@ -16,7 +16,7 @@ const KEY_ACTIVE_SESSION = 'active_session_v1';
 
 const MAX_RECENT_ANALYSES = 5;
 
-export function getBalancedThreadDefault(): number {
+function getBalancedThreadDefault(): number {
   if (typeof navigator === 'undefined') return 1;
   const cores = navigator.hardwareConcurrency || 4;
   return Math.max(1, Math.min(2, Math.floor(cores / 2)));
@@ -190,7 +190,7 @@ export async function deleteGameAnalysis(id: string): Promise<{
   return { savedGames: saved, recentGames: recent };
 }
 
-export interface BackupPayload {
+interface BackupPayload {
   version: 1;
   exportedAt: number;
   settings: UserSettings;

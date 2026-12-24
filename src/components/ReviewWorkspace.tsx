@@ -622,21 +622,39 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
     customFen,
   ]);
 
-  const terminalPositionStatus = useMemo(() => {
+  const boardStatus = useMemo(() => {
     try {
       const ch = new Chess(baseFen);
       if (ch.isCheckmate()) {
         const winner = ch.turn() === 'w' ? 'Black' : 'White';
-        return { text: `Checkmate · ${winner} wins`, checkmateTurn: ch.turn() };
+        return {
+          turn: ch.turn(),
+          isDraw: false,
+          terminal: { text: `Checkmate · ${winner} wins`, checkmateTurn: ch.turn() },
+        };
       }
       if (ch.isStalemate()) {
-        return { text: 'Draw by stalemate', checkmateTurn: null };
+        return {
+          turn: ch.turn(),
+          isDraw: true,
+          terminal: { text: 'Draw by stalemate', checkmateTurn: null },
+        };
       }
+      return {
+        turn: ch.turn(),
+        isDraw: ch.isDraw(),
+        terminal: null,
+      };
     } catch {
-      // ignore invalid fen
+      return {
+        turn: 'w' as const,
+        isDraw: false,
+        terminal: null,
+      };
     }
-    return null;
   }, [baseFen]);
+
+  const terminalPositionStatus = boardStatus.terminal;
 
   // Classify any unclassified branch moves whenever eval cache updates
   const classifyPendingBranchMoves = useCallback(() => {
@@ -1143,47 +1161,13 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
   ]);
 
   const handleReviewEngineGame = useCallback(() => {
-    if (!playVsEngineConfig || vsEngineMoves.length === 0 || !onReviewPgn) return;
+    if (!playVsEngineConfig || vsEngineMoves.length === 0 || !onReviewPgn || !currentGamePgn) {
+      return;
+    }
     stockfishEngine.stop();
     setEngineThinking(false);
-
-    const chess = new Chess(playVsEngineConfig.startFen);
-    const humanName = settings.username.trim() || 'You';
-    const engineName = `Stockfish 19 (Lv.${settings.enginePlayStrength})`;
-    const whiteName = playVsEngineConfig.humanColor === 'w' ? humanName : engineName;
-    const blackName = playVsEngineConfig.humanColor === 'b' ? humanName : engineName;
-
-    for (const mv of vsEngineMoves) {
-      const res = chess.move({
-        from: mv.from,
-        to: mv.to,
-        promotion: mv.uci.length > 4 ? mv.uci[4] : undefined,
-      });
-      if (!res) break;
-    }
-
-    let result = '*';
-    if (chess.isCheckmate()) {
-      result = chess.turn() === 'w' ? '0-1' : '1-0';
-    } else if (chess.isDraw()) {
-      result = '1/2-1/2';
-    }
-
-    chess.setHeader('Event', 'Play vs Stockfish');
-    chess.setHeader('Date', new Date().toISOString().slice(0, 10).replace(/-/g, '.'));
-    chess.setHeader('White', whiteName);
-    chess.setHeader('Black', blackName);
-    chess.setHeader('Result', result);
-
-    onReviewPgn(chess.pgn(), settings.depthPreset, playVsEngineConfig.humanColor === 'b');
-  }, [
-    playVsEngineConfig,
-    vsEngineMoves,
-    onReviewPgn,
-    settings.username,
-    settings.enginePlayStrength,
-    settings.depthPreset,
-  ]);
+    onReviewPgn(currentGamePgn, settings.depthPreset, playVsEngineConfig.humanColor === 'b');
+  }, [playVsEngineConfig, vsEngineMoves.length, onReviewPgn, currentGamePgn, settings.depthPreset]);
 
   // Keyboard navigation
   useEffect(() => {
@@ -1465,15 +1449,12 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
 
   const vsEngineStatus = useMemo(() => {
     if (!isPlayingEngine) return null;
-    const ch = new Chess(baseFen);
-    if (ch.isCheckmate()) {
-      const winner = ch.turn() === 'w' ? 'Black' : 'White';
-      return `Checkmate · ${winner} wins`;
-    }
-    if (ch.isStalemate()) return 'Draw by stalemate';
-    if (ch.isDraw()) return 'Draw';
-    return engineThinking ? 'Stockfish is thinking...' : `${ch.turn() === 'w' ? 'White' : 'Black'} to move`;
-  }, [isPlayingEngine, baseFen, engineThinking]);
+    if (boardStatus.terminal) return boardStatus.terminal.text;
+    if (boardStatus.isDraw) return 'Draw';
+    return engineThinking
+      ? 'Stockfish is thinking...'
+      : `${boardStatus.turn === 'w' ? 'White' : 'Black'} to move`;
+  }, [isPlayingEngine, boardStatus, engineThinking]);
 
   const activeDisplayReport = isViewingCustomFen ? null : report;
 
@@ -2533,60 +2514,38 @@ export const ReviewWorkspace: React.FC<ReviewWorkspaceProps> = ({
                 </div>
               )}
 
-              {branchAnchorPly !== null && effectiveBranchCount > 0 && branchMoves[effectiveBranchCount - 1]?.classification && (
-                <div className="rounded-xl bg-[#1e1c1a] border border-white/8 p-3 flex items-start gap-2.5">
-                  <div className="mt-0.5">
-                    <MoveBadge
-                      classification={branchMoves[effectiveBranchCount - 1].classification!}
-                      size="md"
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-[#f3f0ea]">
-                      {branchMoves[effectiveBranchCount - 1].moveNumber}
-                      {branchMoves[effectiveBranchCount - 1].color === 'w' ? '.' : '...'}{' '}
-                      {branchMoves[effectiveBranchCount - 1].san} is{' '}
-                      <span
-                        style={{
-                          color:
-                            CLASSIFICATION_META[
-                              branchMoves[effectiveBranchCount - 1].classification!
-                            ].color,
-                        }}
-                      >
-                        {
-                          CLASSIFICATION_META[
-                            branchMoves[effectiveBranchCount - 1].classification!
-                          ].label
-                        }
-                      </span>
-                    </p>
-                    <p className="text-[11px] text-[#9c968e] mt-0.5">
-                      {branchMoves[effectiveBranchCount - 1].classification === 'book'
-                        ? `Opening book (${currentOpening.name})`
-                        : branchMoves[effectiveBranchCount - 1].bestMoveSan &&
-                          branchMoves[effectiveBranchCount - 1].bestMoveSan !==
-                            branchMoves[effectiveBranchCount - 1].san
-                        ? `Best was ${branchMoves[effectiveBranchCount - 1].bestMoveSan}${
-                            branchMoves[effectiveBranchCount - 1].evalCpAfter !== undefined
-                              ? ` · Eval ${formatEvalLabel(
-                                  branchMoves[effectiveBranchCount - 1].evalCpAfter ?? null,
-                                  branchMoves[effectiveBranchCount - 1].evalMateAfter ?? null
-                                )}`
-                              : ''
-                          }`
-                        : `Top engine choice${
-                            branchMoves[effectiveBranchCount - 1].evalCpAfter !== undefined
-                              ? ` · Eval ${formatEvalLabel(
-                                  branchMoves[effectiveBranchCount - 1].evalCpAfter ?? null,
-                                  branchMoves[effectiveBranchCount - 1].evalMateAfter ?? null
-                                )}`
-                              : ''
-                          }`}
-                    </p>
-                  </div>
-                </div>
-              )}
+              {branchAnchorPly !== null &&
+                effectiveBranchCount > 0 &&
+                (() => {
+                  const bm = branchMoves[effectiveBranchCount - 1];
+                  if (!bm?.classification) return null;
+                  const meta = CLASSIFICATION_META[bm.classification];
+                  const evalSuffix =
+                    bm.evalCpAfter !== undefined
+                      ? ` · Eval ${formatEvalLabel(bm.evalCpAfter ?? null, bm.evalMateAfter ?? null)}`
+                      : '';
+                  return (
+                    <div className="rounded-xl bg-[#1e1c1a] border border-white/8 p-3 flex items-start gap-2.5">
+                      <div className="mt-0.5">
+                        <MoveBadge classification={bm.classification} size="md" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[#f3f0ea]">
+                          {bm.moveNumber}
+                          {bm.color === 'w' ? '.' : '...'} {bm.san} is{' '}
+                          <span style={{ color: meta.color }}>{meta.label}</span>
+                        </p>
+                        <p className="text-[11px] text-[#9c968e] mt-0.5">
+                          {bm.classification === 'book'
+                            ? `Opening book (${currentOpening.name})`
+                            : bm.bestMoveSan && bm.bestMoveSan !== bm.san
+                            ? `Best was ${bm.bestMoveSan}${evalSuffix}`
+                            : `Top engine choice${evalSuffix}`}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })()}
 
               {branchAnchorPly !== null && branchMoves.length > 0 && (
                 <div className="rounded-xl bg-[#1e1c1a] border border-[#81b64c]/35 p-3 flex items-center justify-between gap-2">
